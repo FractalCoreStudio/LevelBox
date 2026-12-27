@@ -1,3 +1,4 @@
+import { boundsOf } from './model'
 import { walkAccess, type Access } from './access'
 import {
   type Citizen,
@@ -79,37 +80,48 @@ export function reconcilePeople(m: Project) {
 }
 export type WalkPoint = Point & { y: number }
 export type Trip = { home?: WalkPoint; goal?: WalkPoint; path: WalkPoint[]; length: number; issue: string }
-const size = 501,
-  count = size * size,
-  unit = 2
-const cell = (x: number) => clamp(Math.round((x + 500) / unit), 0, size - 1)
-const coord = (i: number) => i * unit - 500
-const steps = [1, -1, size, -size, size + 1, size - 1, -size + 1, -size - 1]
+const unit=2
+const cell=(x:number)=>clamp(Math.round((x+500)/unit),0,500)
+const coord=(i:number)=>i*unit-500
 
 // One navigation raster per built world. Roadside paths and bridge decks
 // use their final network elevation, with blocked cells for water and lots.
 export class WalkMap {
-  floor = new Float32Array(count)
-  cost = new Float32Array(count)
+  private cols:number
+  private count:number
+  private offset:number
+  private steps:number[]
+  private xCell=(x:number)=>clamp(Math.round((x-this.offset)/unit),0,this.cols-1)
+  private xCoord=(i:number)=>i*unit+this.offset
+  floor: Float32Array
+  cost: Float32Array
   private items = new Map<string | undefined, Item>()
   private trips = new Map<string, Trip>()
-  private stairs = new Uint8Array(count)
+  private stairs: Uint8Array
   constructor(
     m: Project,
     tracks: Map<Route, Track>,
     junctions: Junction[] = [],
     private access: Access = walkAccess(m, tracks, junctions),
   ) {
-    for (let i = 0; i < count; i++) {
-      const y = (this.floor[i] = height(m, coord(i % size), coord(Math.floor(i / size))))
+    this.offset=boundsOf(m).min
+    const n=this.cols=500*boundsOf(m).count+1
+    this.count=n*501
+    this.steps=[1,-1,n,-n,n+1,n-1,-n+1,-n-1]
+    this.floor=new Float32Array(this.count)
+    this.cost=new Float32Array(this.count)
+    this.stairs=new Uint8Array(this.count)
+    this.components=new Int32Array(this.count)
+    for (let i = 0; i < this.count; i++) {
+      const y = (this.floor[i] = height(m, this.xCoord(i % this.cols), coord(Math.floor(i / this.cols))))
       this.cost[i] = 0
     }
     const paint = (p: Point, r: number, draw: (i: number, x: number, z: number) => void) => {
-      const x0 = cell(p.x - r),
-        x1 = cell(p.x + r),
+      const x0 = this.xCell(p.x - r),
+        x1 = this.xCell(p.x + r),
         z0 = cell(p.z - r),
         z1 = cell(p.z + r)
-      for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) draw(z * size + x, coord(x), coord(z))
+      for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) draw(z * this.cols + x, this.xCoord(x), coord(z))
     }
     for (const { a, b, width, stairs, crossing } of access.spans) {
       const dx = b.x - a.x,
@@ -137,7 +149,7 @@ export class WalkMap {
     }
   }
   point(i: number): WalkPoint {
-    return { x: coord(i % size), z: coord(Math.floor(i / size)), y: this.floor[i] }
+    return { x: this.xCoord(i % this.cols), z: coord(Math.floor(i / this.cols)), y: this.floor[i] }
   }
   private entrance(o: Item) {
     const q = this.access.doors.get(o)?.link
@@ -146,9 +158,9 @@ export class WalkMap {
     let id = -1,
       best = 2.4
     for (let j = cell(z - 3); j <= cell(z + 3); j++)
-      for (let k = cell(x - 3); k <= cell(x + 3); k++) {
-        const i = j * size + k
-        const d = Math.hypot(coord(k) - x, coord(j) - z)
+      for (let k = this.xCell(x - 3); k <= this.xCell(x + 3); k++) {
+        const i = j * this.cols + k
+        const d = Math.hypot(this.xCoord(k) - x, coord(j) - z)
         if (this.cost[i] && d < best && Math.abs(q.y - this.floor[i]) < 1.8) {
           best = d
           id = i
@@ -156,7 +168,7 @@ export class WalkMap {
       }
     return id
   }
-  private components = new Int32Array(count)
+  private components: Int32Array
   private componentCount = 0
   private labels = new Map<Item, number>()
   private component(o: Item) {
@@ -168,7 +180,7 @@ export class WalkMap {
       this.components[start] = group
       while (stack.length) {
         const i = stack.pop()!
-        for (const s of steps) {
+        for (const s of this.steps) {
           const j = i + s
           if (!this.components[j] && this.stepDistance(i, j)) {
             this.components[j] = group
@@ -185,9 +197,9 @@ export class WalkMap {
     return !!this.component(a) && this.component(a) === this.component(b)
   }
   private stepDistance(i: number, j: number) {
-    if (!this.cost[j] || Math.abs((i % size) - (j % size)) > 1) return 0
-    const diagonal = Math.abs(i - j) !== size && Math.abs(i - j) !== 1
-    if (diagonal && (!this.cost[i - (i % size) + (j % size)] || !this.cost[j - (j % size) + (i % size)]))
+    if (!this.cost[j] || Math.abs((i % this.cols) - (j % this.cols)) > 1) return 0
+    const diagonal = Math.abs(i - j) !== this.cols && Math.abs(i - j) !== 1
+    if (diagonal && (!this.cost[i - (i % this.cols) + (j % this.cols)] || !this.cost[j - (j % this.cols) + (i % this.cols)]))
       return 0
     const d = diagonal ? Math.SQRT2 : 1,
       dy = Math.abs(this.floor[i] - this.floor[j])
@@ -238,9 +250,9 @@ export class WalkMap {
     return result
   }
   private route(a: number, b: number) {
-    const g = new Float32Array(count).fill(Infinity),
-      prev = new Int32Array(count),
-      closed = new Uint8Array(count)
+    const g = new Float32Array(this.count).fill(Infinity),
+      prev = new Int32Array(this.count),
+      closed = new Uint8Array(this.count)
     const heap: [number, number][] = []
     const push = (id: number, priority: number) => {
       let k = heap.length
@@ -282,7 +294,7 @@ export class WalkMap {
         }
         return path.reverse()
       }
-      for (const s of steps) {
+      for (const s of this.steps) {
         const j = i + s
         const d = this.stepDistance(i, j)
         if (!d || closed[j]) continue
@@ -291,7 +303,7 @@ export class WalkMap {
         if (cost >= g[j]) continue
         prev[j] = i
         g[j] = cost
-        push(j, cost + Math.hypot((j % size) - (b % size), Math.floor(j / size) - Math.floor(b / size)))
+        push(j, cost + Math.hypot((j % this.cols) - (b % this.cols), Math.floor(j / this.cols) - Math.floor(b / this.cols)))
       }
     }
     return []

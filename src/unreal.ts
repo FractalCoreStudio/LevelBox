@@ -1,3 +1,5 @@
+import {lightData} from './fixtures'
+import { boundsOf } from './model'
 import { WalkMap, type WalkPoint } from './people'
 import type { Mesh } from 'three'
 import { lanePlan } from './lanes'
@@ -82,7 +84,7 @@ export function unrealScene(m: Project, world: ReturnType<typeof build>) {
     }
   }
   for (const [i, o] of m.objects.entries()) {
-    const y = height(o.kind === 'tree' ? world.graded : m, o.x, o.z) + (o.offset ?? 0)
+    const y = height(o.kind === 'tree' || o.kind==='lamp' ? world.graded : m, o.x, o.z) + (o.offset ?? 0)
     sockets.push(socket(o.kind, o.x, o.z, y, o.angle, 'Base', i, [o.w, o.d, o.h], [], o.style))
     const entry = world.access.doors.get(o)
     if (!entry) continue
@@ -173,6 +175,7 @@ export function unrealScene(m: Project, world: ReturnType<typeof build>) {
       Width: r.w * cm,
       PointWidths: r.kind === 'river' ? r.points.map((p) => (p.width ?? r.w) * cm) : [],
       Depth: (r.depth ?? 0) * cm,
+      Shore:r.shore??'natural', BeachWidth:(r.beach??12)*cm,
       BankWidth: (r.bank ?? 0) * cm,
       ForwardLines: r.kind === 'road' ? lanePlan(r).forward : 0,
       Lines: r.kind === 'rail' ? (r.tracks ?? 1) : r.kind === 'road' ? (r.lanes ?? 2) : 1,
@@ -214,9 +217,12 @@ export function unrealScene(m: Project, world: ReturnType<typeof build>) {
   return {
     Format: 'levelbox-ue-1',
     MapName: m.name,
+    Hour:m.hour??14,
+    Tiles:{...boundsOf(m),left:m.tiles?.left??0,right:m.tiles?.right??0},
+    Lights:lightData(m,world.lights),
     Characters,
     Images: m.images ?? {},
-    Quests: (m.quests ?? []).map((q) => ({ QuestId: q.id, Label: q.name, Steps: q.steps })),
+    Quests: (m.quests ?? []).map((q) => ({ QuestId: q.id, Label: q.name, Steps: q.steps, Objectives:q.notes??[], Description:q.description??'' })),
     Seed: m.settings.seed,
     Routes,
     Sockets: sockets,

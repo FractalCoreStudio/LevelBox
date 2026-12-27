@@ -1,0 +1,36 @@
+{
+  "FileVersion": 3,
+  "Version": 11,
+  "VersionName": "0.11.0-internal",
+  "FriendlyName": "Level Box Studio",
+  "Description": "Editor for Level Box maps. Requires the matching Level Box project kit and Node.js for generation.",
+  "Category": "Level Editors",
+  "CreatedBy": "Fractal Core Studio",
+  "CanContainContent": true,
+  "EnabledByDefault": true,
+  "IsBetaVersion": true,
+  "Plugins": [
+    {
+      "Name": "PythonScriptPlugin",
+      "Enabled": true,
+      "TargetAllowList": [
+        "Editor"
+      ]
+    },
+    {
+      "Name": "EditorScriptingUtilities",
+      "Enabled": true,
+      "TargetAllowList": [
+        "Editor"
+      ]
+    },
+    {
+      "Name": "PCG",
+      "Enabled": true
+    },
+    {
+      "Name": "ProceduralMeshComponent",
+      "Enabled": true
+    }
+  ]
+}

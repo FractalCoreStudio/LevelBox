@@ -1709,3 +1709,33 @@ header .spacer {
 .road-add button svg {
   color: var(--green);
 }
+
+.lb-tiles,.lb-line,.lb-discover{display:grid;gap:9px;padding:12px 0;border-top:1px solid var(--line)}
+.lb-tiles{margin-top:12px}
+.lb-line,.lb-discover{border-top:0;border-bottom:1px solid var(--line);margin:0 0 12px;padding-top:0}
+.lb-pair,.lb-strip{display:flex;gap:6px}
+.lb-pair .action{flex:1;font-size:12px;padding:0 6px;justify-content:center}
+.lb-strip span{flex:1;text-align:center;padding:6px 0;font-size:11px;background:#30363d;border:1px dashed #778390;border-radius:4px}
+.lb-strip .origin,.lb-magnet.enabled,.lb-tab.on{background:#293927;color:var(--green);border-color:#96c769}
+.lb-tiles small,.lb-line small,.lb-discover small,.lb-quests small{color:#afb6c0;font-size:12px;line-height:1.55}
+dialog:has(.lb-quests){width:min(770px,94vw);overflow:hidden}
+dialog:has(.lb-quests) .content{padding:0}
+.lb-quests{display:grid;grid-template-columns: minmax(185px, .7fr) minmax(0,1.45fr);min-height:320px;max-height:73dvh;overflow:auto}
+.lb-quests aside,.lb-quests section{min-width:0;padding:16px;overflow:auto}
+.lb-quests aside{background:#15171a;border-right:1px solid var(--line)}
+.lb-quests .entry,.lb-quests select,.lb-quests textarea{box-sizing:border-box;width:100%;margin:0;min-width:0;padding:9px 10px;background:#272b31;border:1px solid #3d424b;border-radius:7px;color:#ebeff3;font:inherit;font-size:13px}
+.lb-quests textarea{resize:vertical;min-height:65px;margin-top:8px;line-height:1.45}
+.lb-qhead,.lb-tab{display:flex;align-items:center;gap:6px;min-width:0}
+.lb-qhead button{flex-shrink:0}
+.lb-tab{width:100%;text-align:left;justify-content:space-between;padding:10px;font-size:13px;margin-top:7px;border-radius:7px}
+.lb-tab span,.lb-stop .focus{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.lb-tab b{font-size:11px;opacity:.76}
+.lb-stop{background:#22262c;padding:9px 11px;margin:9px 0;border:1px solid #353b43;border-radius:10px}
+.lb-stop .focus{text-align:left;flex:1;font-size:13px}
+.lb-stop .lb-qhead{margin-bottom:5px}
+.lb-stop b{color:#bcf775;width:20px;text-align:center}
+.lb-missing{font-size:12px;color:#ffc290}
+.lb-empty{text-align:center;margin:15% 10px;color:#b9fa6f}
+.lb-add{display:grid;gap:9px;border-top:1px solid var(--line);padding-top:12px}
+#quest-return{position:fixed;bottom:80px;left:var(--center);transform:translateX(-50%);z-index:18;max-width:80vw}
+@media(max-width:620px){.lb-quests{display:block}.lb-quests aside{max-height:150px}.lb-qhead{gap:2px}.lb-stop{padding:6px}.lb-quests section{padding:12px}}

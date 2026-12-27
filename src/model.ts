@@ -29,7 +29,7 @@ export const channels = {
   walk: 'Gehweg',
 }
 export type Channel = keyof typeof channels
-export type Quest = { id: string; name: string; steps: string[] }
+export type Quest = { id: string; name: string; steps: string[]; notes?: string[]; description?: string }
 export type Profile = {
   region?: Region
   traffic?: 'left' | 'right'
@@ -84,6 +84,8 @@ export type Route = Profile & {
   points: Sample[]
   depth?: number
   bank?: number
+  shore?: 'natural' | 'sand' | 'rock' | 'meadow'
+  beach?: number
   w: number
   left?: Lane
   right?: Lane
@@ -148,6 +150,8 @@ export type Citizen = {
   enabled: boolean
 }
 export type Project = {
+  tiles?: {left:number;right:number}
+  hour?: number
   islandRecipe?: import('./island').IslandRecipe
   people?: Citizen[]
   reference?: Point & { cm: number; yaw: number }
@@ -208,19 +212,53 @@ export function noise(x: number, z: number, scale: number, seed: number) {
   )
 }
 
+export function boundsOf(p: Project){
+ const left=p.tiles?.left??0,right=p.tiles?.right??0
+ return {min:-500-left*1000,max:500+right*1000,nx:N*(1+left+right),count:1+left+right,center:(right-left)*500}
+}
+export function extendWorld(m:Project,side:'left'|'right'){
+ const {nx,count}=boundsOf(m)
+ if(count>=5)throw new Error('Maximal fünf Kacheln in einer Reihe.')
+ const tiles={left:0,right:0,...m.tiles}
+ const dir=side==='right'?1:-1
+ const seed=(m.settings.seed+dir*104729*(tiles[side]+1))>>>0
+ const terrain=generateHeight({...m.settings,seed})
+ const before=m.ground??m.heights
+ const merged:number[]=[]
+ for(let j=0;j<=N;j++){
+   const line=before.slice(j*(nx+1),(j+1)*(nx+1))
+   const edge=dir>0?nx:0
+   const h=line[edge], slope=clamp(h-line[edge-dir],-6,6)
+   const extra:number[]=[]
+   for(let i=1;i<=N;i++){
+     const target=terrain[j*(N+1)+(dir>0?i:N-i)]
+     const t=smooth(clamp((i-1)/32))
+     extra.push(+clamp(lerp(h+slope*i*Math.exp((1-i)/5),target,t),-36,390).toFixed(3))
+   }
+   if(dir<0)merged.push(...extra.reverse())
+   merged.push(...line)
+   if(dir>0)merged.push(...extra)
+ }
+ tiles[side]++
+ m.tiles=tiles
+ if(m.ground)m.ground=merged
+ m.heights=merged
+ composeRivers(m)
+}
 export function height(p: Project, x: number, z: number) {
-  const u = clamp((x + 500) / STEP, 0, N - 0.00001),
+  const {min,nx}=boundsOf(p)
+  const u = clamp((x - min) / STEP, 0, nx - 0.00001),
     v = clamp((z + 500) / STEP, 0, N - 0.00001)
   const i = Math.floor(u),
     j = Math.floor(v),
-    t = j * (N + 1) + i,
+    t = j * (nx + 1) + i,
     a = u - i,
     b = v - j,
     H = p.heights
   // Same diagonal as the triangles rendered by the terrain mesh.
   return a + b <= 1
-    ? H[t] + (H[t + 1] - H[t]) * a + (H[t + N + 1] - H[t]) * b
-    : H[t + N + 2] + (H[t + N + 1] - H[t + N + 2]) * (1 - a) + (H[t + 1] - H[t + N + 2]) * (1 - b)
+    ? H[t] + (H[t + 1] - H[t]) * a + (H[t + nx + 1] - H[t]) * b
+    : H[t + nx + 2] + (H[t + nx + 1] - H[t + nx + 2]) * (1 - a) + (H[t + 1] - H[t + nx + 2]) * (1 - b)
 }
 export function generateHeight(s: Settings, legacyRiver = false) {
   const { seed, land } = s,
@@ -354,7 +392,7 @@ export function roadside(
     if (n.d > offset + 14 || n.d >= best) continue
     const x = n.point.x - dz * offset * side,
       z = n.point.z + dx * offset * side
-    if (Math.max(Math.abs(x), Math.abs(z)) > 500) continue
+    if (x<boundsOf(m).min || x>boundsOf(m).max || Math.abs(z)>500) continue
     res = { x, z, angle: n.angle + (side > 0 ? Math.PI : 0) }
     best = n.d
   }
@@ -397,7 +435,7 @@ export function treeSite(m: Project, p: Point, width: number) {
   const y = height(m, p.x, p.z)
   const reach = clamp(width * 0.46, 3.8, 10)
   const limit = Math.tan(((m.settings.maxSlope ?? 32) * Math.PI) / 180)
-  if (y <= 0.8 || Math.max(Math.abs(p.x), Math.abs(p.z)) + reach > 500) return false
+  if (y <= 0.8 || p.x-reach<boundsOf(m).min || p.x+reach>boundsOf(m).max || Math.abs(p.z)+reach>500) return false
   for (const radius of [reach * 0.38, reach]) {
     for (let i = 0; i < 8; i++) {
       const a = (i * Math.PI) / 4
@@ -757,20 +795,17 @@ export function sculpt(
   // Smooth the previous surface, so processing order cannot tilt a hillside.
   const input = mode === 'soften' ? H.slice() : H
   const strength = clamp(power / 100)
-  const bounds = (x: number) => [
-    Math.max(0, Math.ceil((x - radius + 500) / STEP)),
-    Math.min(N, Math.floor((x + radius + 500) / STEP)),
-  ]
-  const [i0, i1] = bounds(p.x),
-    [j0, j1] = bounds(p.z)
+  const {min,nx}=boundsOf(m)
+  const bounds = (x:number,max=N)=>[Math.max(0,Math.ceil((x-radius+500)/STEP)),Math.min(max,Math.floor((x+radius+500)/STEP))]
+  const [i0,i1]=bounds(p.x-min-500,nx), [j0,j1]=bounds(p.z)
   const routes = m.routes.filter((r) => r.kind === 'road' || r.kind === 'rail')
   for (let j = j0; j <= j1; j++)
     for (let i = i0; i <= i1; i++) {
-      const x = i * STEP - 500,
+      const x = i * STEP + min,
         z = j * STEP - 500
       const t = 1 - Math.hypot(x - p.x, z - p.z) / radius
       if (t <= 0) continue
-      const k = j * (N + 1) + i,
+      const k = j * (nx + 1) + i,
         y = input[k],
         f = strength * smooth(t / Math.max(0.01, softness / 100))
       let goal = y
@@ -807,9 +842,9 @@ export function sculpt(
             weight = 0
           for (let v = -2; v <= 2; v++)
             for (let u = -2; u <= 2; u++) {
-              if (i + u < 0 || j + v < 0 || i + u > N || j + v > N) continue
+              if (i + u < 0 || j + v < 0 || i + u > nx || j + v > N) continue
               const w = (3 - Math.abs(u)) * (3 - Math.abs(v))
-              sum += input[k + v * (N + 1) + u] * w
+              sum += input[k + v * (nx + 1) + u] * w
               weight += w
             }
           goal = sum / weight

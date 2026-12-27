@@ -1,3 +1,6 @@
+import {riverCells} from './rivers'
+import {faceLamps,type Fixture} from './fixtures'
+import { boundsOf } from './model'
 import { bands, corners, sideGap } from './edges'
 import { gradedSurface } from './grading'
 import { arch, cuts, cutFace } from './tunnels'
@@ -183,7 +186,19 @@ function terrain(m: Project, land: Batch, water: Batch) {
     cols: T.Color[] = [],
     wc: T.Color[] = []
   // Soft contact darkening near trunks and buildings.
-  const ao = new Float32Array((N + 1) ** 2)
+  const {min,nx,max}=boundsOf(m)
+  const sand=new Float32Array(m.heights.length), tint=new Uint32Array(m.heights.length)
+  for(const r of m.routes)if(r.kind==='river'&&r.shore&&r.shore!=='natural'){
+    riverCells(m,r,(idx,offset)=>{
+      const w=r.shore==='sand'?r.beach??12:r.bank??18
+      const blend=clamp((w-offset)/STEP)
+      if(blend>sand[idx]){
+        sand[idx]=blend
+        tint[idx]=r.shore==='sand'?0xeac88c:r.shore==='rock'?0x777976:0x79a264
+      }
+    })
+  }
+  const ao = new Float32Array((N + 1)*(nx+1))
   for (const o of m.objects) {
     const r = o.kind === 'tree' ? o.h * 0.52 : Math.hypot(o.w, o.d) * 0.65
     for (
@@ -192,25 +207,25 @@ function terrain(m: Project, land: Batch, water: Batch) {
       j++
     )
       for (
-        let i = Math.max(0, Math.floor((o.x + 500 - r) / STEP));
-        i <= Math.min(N, (o.x + 500 + r) / STEP);
+        let i = Math.max(0, Math.floor((o.x - min - r) / STEP));
+        i <= Math.min(nx, (o.x - min + r) / STEP);
         i++
       ) {
-        const d = Math.hypot(i * STEP - 500 - o.x, j * STEP - 500 - o.z)
-        if (d < r) ao[j * (N + 1) + i] += 0.56 * (1 - d / r)
+        const d = Math.hypot(i * STEP + min - o.x, j * STEP - 500 - o.z)
+        if (d < r) ao[j * (nx + 1) + i] += 0.56 * (1 - d / r)
       }
   }
   for (let j = 0; j <= N; j++)
-    for (let i = 0; i <= N; i++) {
-      const x = i * STEP - 500,
+    for (let i = 0; i <= nx; i++) {
+      const x = i * STEP + min,
         z = j * STEP - 500,
-        k = j * (N + 1) + i,
+        k = j * (nx + 1) + i,
         y = m.heights[k]
       const n = noise(x, z, 60, seed + 20),
         q = noise(x, z, 17, seed + 3)
       const slope =
-        (Math.abs(y - m.heights[i === N ? k - 1 : k + 1]) +
-          Math.abs(y - m.heights[j === N ? k - N - 1 : k + N + 1])) /
+        (Math.abs(y - m.heights[i === nx ? k - 1 : k + 1]) +
+          Math.abs(y - m.heights[j === N ? k - nx - 1 : k + nx + 1])) /
         STEP
       const high = clamp((y + n * 14 - 27) / 80)
       const rock = clamp((slope - 0.8) * 0.82 + (y - 90) / 93 + n * 0.46)
@@ -222,6 +237,7 @@ function terrain(m: Project, land: Batch, water: Batch) {
         .lerp(ink(0xfaf8ed), clamp((y + n * 20 - 160) / 35))
       c.lerp(ink(0xe5d399), clamp((5.5 + q * 1.1 - y) / 3))
       c.lerp(ink(0xffedc3), clamp((2 - y) / 1.8))
+      if(sand[k] && y>=0)c.lerp(ink(tint[k]),sand[k]*.92)
       c.multiplyScalar((0.985 + 0.018 * rng() + q * 0.045) * (1 - Math.min(0.53, ao[k])))
       verts.push([x, y, z])
       cols.push(c)
@@ -239,8 +255,20 @@ function terrain(m: Project, land: Batch, water: Batch) {
   function face(a: number, b: number, c: number) {
     if (!tunnels.length || !cutFace(tunnels, verts[a], verts[b], verts[c], cols[a], cols[b], cols[c], emit))
       land.tri(verts[a], verts[b], verts[c], cols[a], cols[b], cols[c])
-    if (Math.min(verts[a][1], verts[b][1], verts[c][1]) <= 0)
-      water.tri(wv[a], wv[b], wv[c], wc[a], wc[b], wc[c])
+    const ring=[a,b,c],surface: V[]=[],colors:T.Color[]=[]
+    for(let i=0;i<3;i++){
+      const s=ring[i],e=ring[(i+1)%3]
+      const p=verts[s],q=verts[e]
+      const z0=p[1],z1=q[1]
+      if(z0<0){surface.push([p[0],.025,p[2]]);colors.push(wc[s])}
+      if((z0<0)!==(z1<0)){
+        const t=z0/(z0-z1)
+        surface.push([lerp(p[0],q[0],t),.025,lerp(p[2],q[2],t)])
+        colors.push(wc[s].clone().lerp(wc[e],t))
+      }
+    }
+    for(let k=2;k<surface.length;k++)
+      water.tri(surface[0],surface[k-1],surface[k],colors[0],colors[k-1],colors[k])
   }
   function wall(i: number, j: number) {
     const a = verts[i],
@@ -265,32 +293,20 @@ function terrain(m: Project, land: Batch, water: Batch) {
     }
   }
   for (let j = 0; j < N; j++)
-    for (let i = 0; i < N; i++) {
-      const a = j * (N + 1) + i,
+    for (let i = 0; i < nx; i++) {
+      const a = j * (nx + 1) + i,
         b = a + 1,
-        c = a + N + 1,
+        c = a + nx + 1,
         d = c + 1
       face(a, c, b)
       face(c, d, b)
       if (!i) wall(a, c)
       if (!j) wall(b, a)
-      if (i === N - 1) wall(d, b)
+      if (i === nx - 1) wall(d, b)
       if (j === N - 1) wall(c, d)
     }
-  land.quad([-500, -49, -500], [500, -49, -500], [500, -49, 500], [-500, -49, 500], 0x443d35)
-  for (let i = 0; i < 380; i++) {
-    const x = rng() * 990 - 495,
-      z = rng() * 990 - 495
-    if (height(m, x, z) > -3) continue
-    const l = 2 + 7 * rng()
-    water.quad(
-      [x - l, 0.12, z],
-      [x, 0.12, z + 0.32],
-      [x + l, 0.12, z],
-      [x, 0.12, z - 0.22],
-      height(m, x, z) < -14 ? 0x61bacf : 0x9fe5dc,
-    )
-  }
+  land.quad([min, -49, -500], [max, -49, -500], [max, -49, 500], [min, -49, 500], 0x443d35)
+
 }
 
 function tree(b: Batch, t: Item, y: number) {
@@ -915,6 +931,7 @@ function sidePaths(b: Batch, r: Route, t: Track, joints: Junction[]) {
 }
 
 function roadway(
+  lights:Fixture[],
   m: Project,
   b: Batch,
   r: Route,
@@ -1072,7 +1089,11 @@ function roadway(
     if (r.lamps && !joint && Math.floor(a.length / 32) !== Math.floor(c.length / 32)) {
       const p = shift(a, edgeWidth(r, 1) + 0.3)
       b.box(p.x, p.y, p.z, 0.24, 7, 0.24, p.angle, 0x485760)
-      b.box(p.x, p.y + 6.85, p.z, 0.62, 0.22, 1.8, p.angle, 0xffde9a)
+      const head=shift(p,-1.6)
+      b.box(head.x, p.y + 6.85, head.z, 0.62, 0.22, 3.4, p.angle, 0x455362)
+      const tip=shift(p,-2.62)
+      b.box(tip.x,p.y+6.65,tip.z,0.64,.2,1.3,p.angle,0xffde9a)
+      lights.push({x:tip.x,y:p.y+6.58,z:tip.z,angle:p.angle+Math.PI,id:r.id??'',layer:'road'})
     }
     if (tunnel) {
       const end = (p: Node3, u: number, h: number, along: number): V => {
@@ -1358,6 +1379,8 @@ function bakeForest(root: T.Group) {
 }
 
 export function build(m: Project, bake = false) {
+  faceLamps(m)
+  const lights:Fixture[]=[]
   const root = new T.Group(),
     ownership = new Map<T.Object3D, Batch['ranges']>(),
     tracks = new Map<Route, Track>()
@@ -1412,7 +1435,7 @@ export function build(m: Project, bake = false) {
       sidePaths(batches.paths, r, profile, junctions)
       batches.paths.end(r)
     }
-    roadway(graded, b, r, profile, junctions, tracks, clearances.get(r))
+    roadway(lights,graded, b, r, profile, junctions, tracks, clearances.get(r))
     b.end(r)
   }
   for (const o of m.objects) {
@@ -1437,7 +1460,9 @@ export function build(m: Project, bake = false) {
     if (o.kind === 'tree') continue
     {
       const door = access.doors.get(o)
-      building(b, o, y, door)
+      const base=o.kind==='lamp'?height(graded,o.x,o.z)+(o.offset??0):y
+      if(o.kind==='lamp')lights.push({x:o.x-Math.sin(o.angle)*2,y:base+o.h-.28,z:o.z+Math.cos(o.angle)*2,angle:o.angle,id:o.id??'',layer:'buildings'})
+      building(b, o, base, door)
       if (door) entryMesh(graded, b, batches.paths, o, door)
     }
     b.end(o)
@@ -1457,5 +1482,5 @@ export function build(m: Project, bake = false) {
   }
   instanceForest(root, ownership, graded)
   if (bake) bakeForest(root)
-  return { root, ownership, tracks, junctions, access, graded }
+  return { root, ownership, tracks, junctions, access, graded,lights }
 }

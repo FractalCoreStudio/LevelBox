@@ -1,3 +1,4 @@
+import { boundsOf } from './model'
 import {
   type Project,
   type Point,
@@ -71,18 +72,19 @@ function rounded(p: Point[], amount: number) {
 }
 const index = (x: number) => clamp(Math.round((x + 500) / STEP), 0, N)
 const world = (i: number) => i * STEP - 500
-const cell = (x: number, z: number) => index(z) * (N + 1) + index(x)
+const grid=(m:Project)=>{const {min,nx}=boundsOf(m),col=(x:number)=>clamp(Math.round((x-min)/STEP),0,nx),wx=(i:number)=>i*STEP+min;return {nx,col,wx,cell:(x:number,z:number)=>index(z)*(nx+1)+col(x)}}
 
 // Pin existing lots and infrastructure to their original elevations. Soften
 // the mask beyond the footprint to avoid a vertical seam against new terrain.
 function protection(m: Project) {
-  const keep = new Float32Array((N + 1) ** 2)
+  const {nx,col,wx}=grid(m)
+  const keep = new Float32Array(m.heights.length)
   function pin(p: Point, r: number) {
     const margin = r + STEP * 4
     for (let j = index(p.z - margin); j <= index(p.z + margin); j++)
-      for (let i = index(p.x - margin); i <= index(p.x + margin); i++) {
-        const d = Math.hypot(world(i) - p.x, world(j) - p.z)
-        const k = j * (N + 1) + i
+      for (let i = col(p.x - margin); i <= col(p.x + margin); i++) {
+        const d = Math.hypot(wx(i) - p.x, world(j) - p.z)
+        const k = j * (nx + 1) + i
         keep[k] = Math.max(keep[k], ease((margin - d) / (2 * STEP)))
       }
   }
@@ -115,16 +117,17 @@ export function makeIsland(source: Project, recipe: IslandRecipe): IslandPreview
   const pad = apron + amp + STEP
   const m = structuredClone(source),
     ground = m.ground ?? m.heights
+  const {nx,col,wx,cell}=grid(m)
   const keep = protection(m),
     zone = new Uint8Array(ground.length)
   let core = 0,
     protectedArea = false
   const land: number[] = []
   for (let j = index(z0 - pad); j <= index(z1 + pad); j++)
-    for (let i = index(x0 - pad); i <= index(x1 + pad); i++) {
-      const x = world(i),
+    for (let i = col(x0 - pad); i <= col(x1 + pad); i++) {
+      const x = wx(i),
         z = world(j),
-        k = j * (N + 1) + i
+        k = j * (nx + 1) + i
       const f = Math.max(24, size * 0.3)
       const n = (scale: number, key: number) => noise(x, z, f * scale, seed + key)
       const coast =
@@ -161,8 +164,8 @@ export function makeIsland(source: Project, recipe: IslandRecipe): IslandPreview
   const rng = rand(seed + 1793)
   for (const k of dry) {
     if (m.objects.length >= 15000) break
-    const x = world(k % (N + 1)),
-      z = world(Math.floor(k / (N + 1)))
+    const x = wx(k % (nx + 1)),
+      z = world(Math.floor(k / (nx + 1)))
     if (m.heights[k] < 4 || rng() > (trees / 100) * 0.24 || noise(x, z, 38, seed + 64) < 0.24 - trees / 140)
       continue
     const p = { x: x + (rng() - 0.5) * STEP, z: z + (rng() - 0.5) * STEP }

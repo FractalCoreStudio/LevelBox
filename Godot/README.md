@@ -1,3 +1,5 @@
+**Status** · Experimenteller Quellstand. Die native Godot-Integration steht auf der [langfristigen Roadmap](../ROADMAP.md).
+
 # Level Box für Godot 4.4+
 
 Das Add-on enthält ein GDScript mit der globalen Klasse **LevelBox3D**. Der Importer läuft als Tool-Skript im Editor. Die Schaltflächen benötigen Godot 4.4 oder neuer. Der Import, die Instanzierung und das Packen wurden mit Godot 4.7.2 im Headless-Modus geprüft.

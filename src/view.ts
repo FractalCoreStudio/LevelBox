@@ -1,3 +1,5 @@
+import {Glow} from './fixtures'
+import { boundsOf } from './model'
 import { Survey } from './survey'
 import { boreFloor } from './tunnels'
 import { pickRiver, bankNormal } from './rivers'
@@ -8,7 +10,7 @@ import { roadProfile } from './network'
 import { knots, routeType, cubic, lever, footprint, isBuilding } from './planning'
 import { pathProfile } from './paths'
 import * as T from 'three'
-import { build, roofProfile, sharedTreeGeometry, type Layer, type Track } from './geometry'
+import { layerOf,build, roofProfile, sharedTreeGeometry, type Layer, type Track } from './geometry'
 import { type Project, type Entity, type Point, clamp, height, lerp, dist } from './model'
 
 export type Grip = {
@@ -59,6 +61,19 @@ export class View {
   survey = new Survey()
   grips: Grip[] = []
   active = 0
+  highlight=new Set<string>()
+  hits:{x:number;y:number;entity:Entity;i:number}[]=[]
+  snapTarget?:Point
+  questStops:(Entity|undefined)[]=[]
+  hitGuide(x:number,y:number){
+    const top=this.canvas.getBoundingClientRect().top
+    let best=10, hit:typeof this.hits[number]|undefined
+    for(const v of this.hits){
+      const d=Math.hypot(x-v.x,y-top-v.y)
+      if(d<best){best=d;hit=v}
+    }
+    return hit
+  }
   sky = new T.HemisphereLight(0xe4f0ff, 0xded3ce, 1.92)
   eye = new T.PerspectiveCamera(69, 1, 0.05, 2800)
   walking = false
@@ -66,6 +81,7 @@ export class View {
   pitch = 0
   held = new Set<string>()
   look: Look = 'land'
+  glow=new Glow()
   hour = 14
   night = { value: 0 }
   cycle = false
@@ -110,6 +126,7 @@ export class View {
     this.draw()
   }
   light(hour: number) {
+    this.project.hour=hour
     this.hour = hour
     const a = ((hour - 6) * Math.PI) / 12,
       sun = Math.sin(a),
@@ -199,7 +216,7 @@ export class View {
       unit = 1000 / this.project.settings.size,
       step = (dt * unit * (held('shift') ? 7 : 2.6)) / Math.hypot(forward, side)
     const p = this.eye.position,
-      x = clamp(p.x + step * (side * Math.cos(a) - forward * Math.sin(a)), -499, 499),
+      x = clamp(p.x + step * (side * Math.cos(a) - forward * Math.sin(a)), boundsOf(this.project).min+1,boundsOf(this.project).max-1),
       z = clamp(p.z - step * (side * Math.sin(a) + forward * Math.cos(a)), -499, 499)
     const deck = boreFloor(this.world.tracks, x, z, p.y - 1.7 * unit, height(this.project, x, z))
     if (
@@ -221,6 +238,8 @@ export class View {
     public canvas: HTMLCanvasElement,
     public project: Project,
   ) {
+    this.focus.x=boundsOf(project).center
+    this.hour=project.hour??14
     this.renderer = new T.WebGLRenderer({
       canvas,
       antialias: true,
@@ -250,6 +269,7 @@ export class View {
     this.guides.id = 'guides'
     canvas.after(this.guides)
     this.world = build(project)
+    this.glow.reset(this.scene,this.world.lights,this.night)
     this.crowd = new Crowd(this)
     this.crowd.refresh()
     this.scene.add(this.world.root)
@@ -265,6 +285,7 @@ export class View {
     this.scene.remove(this.world.root)
     free(this.world.root)
     this.world = build(m)
+    this.glow.reset(this.scene,this.world.lights,this.night)
     this.scene.add(this.world.root)
     this.style()
     this.visibility()
@@ -300,7 +321,7 @@ export class View {
     const yaw = this.plan ? 0 : this.azimuth
     const scale =
       this.zoom *
-      Math.min(width / (this.plan ? 1070 : 1390), (h - (w < 700 ? 146 : 70)) / (this.plan ? 1070 : 1000))
+      Math.min(width / ((this.plan ? 1070 : 1390)+(boundsOf(this.project).count-1)*1000), (h - (w < 700 ? 146 : 70)) / ((this.plan ? 1070 : 1000)+(this.plan?0:(boundsOf(this.project).count-1)*640)))
     this.scale = scale
     const cx = (w + left - right) / 2,
       cy = h * 0.5 + (w < 700 ? -18 : this.plan ? -19 : -5)
@@ -312,7 +333,7 @@ export class View {
     })
     this.camera.position
       .set(Math.sin(yaw) * Math.cos(elev), Math.sin(elev), Math.cos(yaw) * Math.cos(elev))
-      .multiplyScalar(2600)
+      .multiplyScalar(2600+350*(boundsOf(this.project).count-1))
       .add(this.focus)
     this.camera.lookAt(this.focus)
     this.camera.updateProjectionMatrix()
@@ -325,12 +346,12 @@ export class View {
     const t = this.plan ? 0 : this.azimuth
     const u = -dx / this.scale,
       v = -dy / this.scale / (this.plan ? 1 : Math.sin(this.tilt))
-    this.focus.x = clamp(this.focus.x + u * Math.cos(t) + v * Math.sin(t), -650, 650)
+    this.focus.x = clamp(this.focus.x + u * Math.cos(t) + v * Math.sin(t), boundsOf(this.project).min-150,boundsOf(this.project).max+150)
     this.focus.z = clamp(this.focus.z - u * Math.sin(t) + v * Math.cos(t), -650, 650)
     this.position()
   }
   reset() {
-    this.focus.set(0, 0, 0)
+    this.focus.set(boundsOf(this.project).center,0,0)
     this.azimuth = 0.5
     this.tilt = 0.67
     this.zoom = 1
@@ -366,7 +387,7 @@ export class View {
       for (let y = 391; y >= floor - step; y -= step) {
         const p = position(y)
         if (
-          Math.max(Math.abs(p.x), Math.abs(p.z)) > 500 ||
+          p.x<boundsOf(this.project).min || p.x>boundsOf(this.project).max || Math.abs(p.z)>500 ||
           y > Math.max(floor, height(this.project, p.x, p.z))
         )
           continue
@@ -379,7 +400,7 @@ export class View {
           else a = mid
         }
         const pt = position(a)
-        return { p: { x: clamp(pt.x, -500, 500), z: clamp(pt.z, -500, 500) }, entity: undefined, y: a }
+        return { p: { x: clamp(pt.x,boundsOf(this.project).min,boundsOf(this.project).max), z: clamp(pt.z, -500, 500) }, entity: undefined, y: a }
       }
       return
     }
@@ -424,6 +445,60 @@ export class View {
     }
     ctx.lineJoin = 'round'
     ctx.lineCap = 'round'
+    this.hits=[]
+    ctx.save()
+    const mark=(entity:Entity,xy:readonly [number,number],i:number,r:number)=>{
+      const [x,y]=xy
+      if(x<-10||x>width+10||y<-10||y>h+10)return
+      this.hits.push({x,y,entity,i})
+      ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle='#19241b';ctx.fill()
+      ctx.strokeStyle='#c1ff7f';ctx.lineWidth=1.6;ctx.stroke()
+    }
+    for(const route of this.project.routes){
+      if(route===object||!this.highlight.has(route.kind)||this.hidden.has(layerOf(route)))continue
+      const path=this.world.tracks.get(route)
+      const pixel=(p:Point)=>{
+        if(route.kind==='river')return project(p,.25)
+        if(!path?.length)return project(p)
+        let q=path[0]
+        for(const v of path)if(dist(p,v)<dist(p,q))q=v
+        return project(p,q.y+.25)
+      }
+      ctx.beginPath()
+      const line=path?.length?path:route.points
+      line.forEach((v,i)=>{
+        const [x,y]=project(v,'y' in v?v.y as number:route.kind==='river'?.25:undefined)
+        if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y)
+      })
+      ctx.lineWidth=4.8;ctx.strokeStyle='rgba(15,26,21,.58)';ctx.stroke()
+      ctx.lineWidth=2;ctx.strokeStyle=route.kind==='river'?'#6df0ff':'#bcfa71';ctx.stroke()
+      const controls=knots(route)
+      controls.forEach((v,i)=>mark(route,pixel(v),i,i===0||i===controls.length-1?4.6:2.7))
+    }
+    for(const item of this.project.objects){
+      if(!this.highlight.has(item.kind)||this.hidden.has(layerOf(item))||item===object)continue
+      const altitude=height(this.project,item.x,item.z)+(item.offset??0)
+      mark(item,project(item,altitude+item.h*.75),0,item.kind==='tree'?2.4:4.7)
+    }
+    let previous:readonly [number,number]|undefined
+    this.questStops.forEach((o,i)=>{
+      if(!o||!('x' in o)){previous=undefined;return}
+      const pt=project(o,height(this.project,o.x,o.z)+o.h+2)
+      if(previous){
+        ctx.beginPath();ctx.moveTo(...previous);ctx.lineTo(...pt)
+        ctx.setLineDash([6,4]);ctx.strokeStyle='#ffda7c';ctx.lineWidth=2.8;ctx.stroke();ctx.setLineDash([])
+      }
+      previous=pt
+      ctx.beginPath();ctx.arc(...pt,12,0,Math.PI*2);ctx.fillStyle='#ffda7c';ctx.fill()
+      ctx.font='bold 12px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle'
+      ctx.fillStyle='#152118';ctx.fillText(String(i+1),...pt)
+    })
+    if(this.snapTarget){
+      const pt=project(this.snapTarget)
+      ctx.beginPath();ctx.arc(...pt,11,0,Math.PI*2);ctx.strokeStyle='#fff';ctx.lineWidth=4;ctx.stroke()
+      ctx.strokeStyle='#328b25';ctx.lineWidth=2;ctx.stroke()
+    }
+    ctx.restore()
     this.survey.draw(
       ctx,
       this.project,
@@ -585,13 +660,12 @@ export class View {
     if (
       object &&
       'points' in object &&
-      (routeType(object) || object.kind === 'river') &&
       object.points.length >= 2
     ) {
       const k = knots(object),
-        t = object.kind === 'river' ? [] : roadProfile(this.project, object)
+        t = object.kind === 'river'||object.kind==='foot'||object.kind==='bike' ? [] : roadProfile(this.project, object)
       const pixel = (p: Point) => {
-        if (!t.length) return project(p, 0.25)
+        if (!t.length) return project(p,object.kind==='river'?.25:undefined)
         let closest = t[0]
         for (const v of t) if (dist(p, v) < dist(p, closest)) closest = v
         return project(p, closest.y + 0.25)
@@ -755,6 +829,7 @@ export class View {
       if (this.cycle || this.running || this.walking) this.draw()
       this.fitShadows()
       this.crowd.tick(dt)
+      this.glow.update(this.hidden,this.scale)
       this.renderer.render(this.scene, this.walking ? this.eye : this.camera)
     })
   }

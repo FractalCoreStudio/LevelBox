@@ -1,3 +1,4 @@
+import { boundsOf } from './model'
 import { portalY } from './tunnels'
 import { roadProfile, atDistance } from './network'
 import {
@@ -98,7 +99,7 @@ export function cubic(k: Knot[], i: number, u: number, smooth = true): Point {
     c = lever(k, i + 1, 'incoming', smooth),
     v = 1 - u
   const val = (s: 'x' | 'z') =>
-    clamp(a[s] * v ** 3 + 3 * b[s] * u * v * v + 3 * c[s] * u * u * v + d[s] * u ** 3, -500, 500)
+    clamp(a[s] * v ** 3 + 3 * b[s] * u * v * v + 3 * c[s] * u * u * v + d[s] * u ** 3, s==='x'?Math.min(-500,a.x,d.x): -500,s==='x'?Math.max(500,a.x,d.x):500)
   return { x: val('x'), z: val('z') }
 }
 export function split(r: Route, i: number) {
@@ -249,7 +250,7 @@ export function attach(m: Project, r: Route, old?: Route, reach = 10) {
     if (r === other || r.kind !== other.kind) continue
     for (const i of [0, -1]) {
       const p = other.points.at(i)!
-      if (nearest(p, old).d < 0.02) setEnd(other, i, sample(r, fraction(old, p)))
+      if (nearest(p, old).d < 0.02 && nearest(p,r).d>.02) setEnd(other, i, sample(r, fraction(old, p)))
     }
   }
 }
@@ -365,7 +366,7 @@ export function conflicts(o: Item, r: Route, m?: Project) {
 }
 function clear(m: Project, o: Item) {
   const elevated = !!o.attached && (o.offset ?? 0) > 1
-  if (Math.max(Math.abs(o.x), Math.abs(o.z)) > 500 || (!elevated && height(m, o.x, o.z) < 1)) return false
+  if (o.x<boundsOf(m).min || o.x>boundsOf(m).max || Math.abs(o.z)>500 || (!elevated && height(m, o.x, o.z) < 1)) return false
   for (const a of [-1, 1])
     for (const b of [-1, 1]) {
       const x = o.x + (a * o.w * Math.cos(o.angle) - b * o.d * Math.sin(o.angle)) / 2
@@ -462,6 +463,6 @@ export function arrange(m: Project, prev?: Project) {
               (r.kind === 'tunnel' && conflicts(o, r, m)),
           ))),
   )
-  if (m.quests) for (const q of m.quests) q.steps = q.steps.filter((id) => kept.some((o) => o.id === id))
+  // Retain missing destinations with their objectives for explicit reassignment.
   return moved
 }

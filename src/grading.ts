@@ -1,3 +1,4 @@
+import { boundsOf } from './model'
 import { type Route, type Project, STEP, N, lerp, clamp, edgeWidth } from './model'
 import type { Track, Node3, Junction } from './network'
 
@@ -184,6 +185,8 @@ export function approachGrades(tracks: Map<Route, Track>, nodes: Junction[]) {
 export function gradedSurface(m: Project, tracks: Map<Route, Track>) {
   const surface = { ...m, heights: m.heights.slice() }
   const top = new Float64Array(m.heights.length).fill(Infinity)
+  const {min:xMin,nx}=boundsOf(m)
+  const col=(v:number)=>clamp(Math.round((v-xMin)/STEP),0,nx)
   const index = (v: number) => clamp(Math.round((v + 500) / STEP), 0, N)
   for (const [r, t] of tracks) {
     if (r.kind !== 'road' && r.kind !== 'rail') continue
@@ -198,11 +201,11 @@ export function gradedSurface(m: Project, tracks: Map<Route, Track>) {
       const len = Math.hypot(dx, dz)
       if (!len) continue
       for (let j = index(a.z - radius); j <= index(a.z + radius); j++)
-        for (let k = index(a.x - radius); k <= index(a.x + radius); k++) {
-          const id = j * (N + 1) + k,
+        for (let k = col(a.x - radius); k <= col(a.x + radius); k++) {
+          const id = j * (nx + 1) + k,
             h = m.heights[id]
           if (h <= 0) continue
-          const x = k * STEP - 500 - a.x,
+          const x = k * STEP + xMin - a.x,
             z = j * STEP - 500 - a.z
           const d = (x * dx + z * dz) / len
           if (d < -STEP * 1.55 || d > len + STEP * 1.55) continue
@@ -230,13 +233,41 @@ export function gradedSurface(m: Project, tracks: Map<Route, Track>) {
         const steps = Math.ceil((max - min) / 2)
         for (let k = 0; k <= steps; k++) {
           const v = lerp(min, max, k / steps)
-          const ix = clamp(Math.floor((p.x - v * Math.sin(p.angle) + 500) / STEP), 0, N - 1)
+          const ix = clamp(Math.floor((p.x - v * Math.sin(p.angle) - xMin) / STEP), 0, nx - 1)
           const iz = clamp(Math.floor((p.z + v * Math.cos(p.angle) + 500) / STEP), 0, N - 1)
-          for (const offset of [0, 1, N + 1, N + 2]) {
-            const cell = iz * (N + 1) + ix + offset
+          for (const offset of [0, 1, nx + 1, nx + 2]) {
+            const cell = iz * (nx + 1) + ix + offset
             surface.heights[cell] = Math.min(surface.heights[cell], p.y - 0.45)
           }
         }
       }
+  // Cut and fill individual lots on dry ground only. Respect road and path ceilings.
+  const padHeights=surface.heights.slice()
+  const best=new Float64Array(padHeights.length).fill(Infinity)
+  for(const o of m.objects){
+    if(!['house','tower','shop','konbini','fuel','station','stop'].includes(o.kind)||Math.abs(o.offset??0)>.001)continue
+    const radius=Math.hypot(o.w,o.d)*.5+3*STEP, c=Math.cos(o.angle), s=Math.sin(o.angle)
+    const cells=[], heights=[]
+    for(let j=index(o.z-radius);j<=index(o.z+radius);j++)for(let i=col(o.x-radius);i<=col(o.x+radius);i++){
+      const x=i*STEP+xMin-o.x,z=j*STEP-500-o.z,id=j*(nx+1)+i
+      const u=Math.abs(c*x+s*z)-o.w/2,v=Math.abs(c*z-s*x)-o.d/2
+      const d=Math.hypot(Math.max(0,u),Math.max(0,v))+Math.min(0,Math.max(u,v))
+      if(d>STEP*2.35||surface.heights[id]<=0)continue
+      if(d<=STEP*.8)heights.push(surface.heights[id])
+      cells.push({id,d})
+    }
+    if(!heights.length)continue
+    heights.sort((a,b)=>a-b)
+    const floor=heights[Math.floor((heights.length-1)*.36)]
+    for(const {id,d} of cells){
+      if(d>=best[id])continue
+      best[id]=d
+      const h=surface.heights[id]
+      const blend=ease((d-STEP*1.12)/(STEP*1.23))
+      const graded=lerp(floor,h,blend)
+      padHeights[id]=Number.isFinite(top[id]) ? Math.min(h,graded) : graded
+    }
+  }
+  surface.heights=padHeights
   return surface
 }

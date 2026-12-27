@@ -1,3 +1,5 @@
+import {addLights} from './fixtures'
+import { boundsOf } from './model'
 import { jobs } from './people'
 import { minWidth, maxWidth } from './rivers'
 import { faces, roles, regions, styles, channels } from './model'
@@ -16,7 +18,10 @@ export function readProject(text: string): Project {
       s = p.settings
     if (String(p.format) === 'mapform-1') p.format = 'levelbox-1'
     const valid = (n: number, min: number, max: number) => Number.isFinite(n) && n === clamp(n, min, max)
-    const point = ({ x, z }: { x: number; z: number }) => valid(x, -501, 501) && valid(z, -501, 501)
+    if(p.tiles!==undefined && (!p.tiles || ![p.tiles.left,p.tiles.right].every(n=>Number.isInteger(n)&&n>=0) || boundsOf(p).count>5))throw Error()
+    if(p.hour!==undefined&&!valid(p.hour,0,24))throw Error()
+    const {min,max,nx}=boundsOf(p)
+    const point = ({ x, z }: { x: number; z: number }) => valid(x, min-1, max+1) && valid(z, -501, 501)
     const width = ({ w }: { w: number }) => valid(w, 1, 100)
     if (
       p.format !== 'levelbox-1' ||
@@ -27,7 +32,7 @@ export function readProject(text: string): Project {
       typeof s.town !== 'boolean' ||
       ![s.relief, s.density, s.water].every((v) => valid(v, 0, 100)) ||
       !valid(s.seed, 0, 999999) ||
-      p.heights.length !== (N + 1) ** 2 ||
+      p.heights.length !== (N + 1)*(nx+1) ||
       !p.heights.every((v) => valid(v, -36, 390)) ||
       (s.maxSlope !== undefined && !valid(s.maxSlope, 5, 50)) ||
       (p.ground !== undefined &&
@@ -89,7 +94,7 @@ export function readProject(text: string): Project {
           (r.kind === 'river'
             ? !!r.knots &&
               valid(r.w, minWidth, maxWidth) &&
-              valid(r.bank ?? 18, 6, 64) &&
+              valid(r.bank ?? 18, 6, 64) && valid(r.beach??0,0,80) && ['natural','sand','rock','meadow'].includes(r.shore??'natural') &&
               valid(r.depth ?? 12, 2, 34) &&
               r.points.every((q) => q.width === undefined || valid(q.width, minWidth, maxWidth))
             : width(r)) &&
@@ -170,7 +175,7 @@ export function readProject(text: string): Project {
     }
     if (p.quests && !Array.isArray(p.quests)) throw Error()
     for (const q of p.quests ?? [])
-      if (!id(q.id) || !label(q.name) || !Array.isArray(q.steps) || !q.steps.every(id)) throw Error()
+      if (!id(q.id) || !label(q.name) || !Array.isArray(q.steps) || !q.steps.every(id) || (q.notes!==undefined && (!Array.isArray(q.notes)||q.notes.length!==q.steps.length||q.notes.some(n=>typeof n!=='string'||n.length>200))) || (q.description!==undefined && (typeof q.description!=='string'||q.description.length>500))) throw Error()
     if (
       (s.country && !Object.hasOwn(regions, s.country)) ||
       (s.styleSet && !Object.hasOwn(styles, s.styleSet))
@@ -230,22 +235,22 @@ function download(file: Blob, name: string) {
 export async function exportFile(view: View, format: string) {
   const p = view.project,
     name = p.name.replace(/[^a-zA-ZäöüÄÖÜß0-9._ -]/g, '_') || 'Level Box'
-  if (format === 'ue' || format === 'godot') {
+  if (format === 'ue') {
     const scene = unrealScene(p, view.world)
     download(
       new Blob([JSON.stringify(scene)], { type: 'application/json' }),
-      name + (format === 'ue' ? '.levelbox.ue.json' : '.levelbox.godot.json'),
+      name + '.levelbox.ue.json',
     )
   } else if (format === 'save') {
     download(new Blob([JSON.stringify(p)], { type: 'application/json' }), name + '.levelbox.json')
   } else if (format === 'r16') {
     download(
       new Blob([rawHeightmap(p)], { type: 'application/octet-stream' }),
-      name + '_' + p.settings.size + 'm_' + resolution + '.r16',
+      name + '_' + p.settings.size + 'm_' + (p.tiles?((resolution-1)*boundsOf(p).count+1)+'x':'')+resolution + '.r16',
     )
   } else if (format === 'glb') {
     const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js')
-    const root = build(p, true).root
+    const {root,lights:buildLights} = build(p,true)
     for (const obj of root.children) obj.visible = !view.hidden.has(obj.name as Layer)
     root.name = name
     root.scale.setScalar(p.settings.size / 1000)
@@ -264,6 +269,8 @@ export async function exportFile(view: View, format: string) {
           roughness: 0.92,
         })
     }
+    addLights(root,buildLights,p,view.hidden)
+    root.userData.hour=p.hour??14
     const buffer = (await new GLTFExporter().parseAsync(root, {
       binary: true,
       onlyVisible: true,

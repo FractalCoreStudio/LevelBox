@@ -1,3 +1,6 @@
+import {extendWorld} from './model'
+import {lampAngle} from './fixtures'
+import { boundsOf } from './model'
 import './style.css'
 import { makeIsland, boundary, defaults, type IslandShape, type IslandPreview } from './island'
 import { tunnelIssue } from './tunnels'
@@ -9,6 +12,7 @@ import { type Channel, type Item, type Region, type Profile, channels, regions }
 import {
   identify,
   knots,
+  lever,
   initKnots,
   split,
   resample,
@@ -77,6 +81,13 @@ function notify(text: string, delay = 2700) {
   note = window.setTimeout(() => (el('#notice').textContent = ''), delay)
 }
 function restore() {
+  const embedded=(window as any).__lbProject
+  if(embedded){
+    const original=new TextDecoder().decode(Uint8Array.from(atob(embedded),c=>c.charCodeAt(0)))
+    const draft=localStorage.getItem('ue.draft.'+location.pathname)
+    if(draft)try{return readProject(draft)}catch{}
+    return readProject(original)
+  }
   try {
     const saved = localStorage.getItem(KEY) ?? localStorage.getItem('mapform.project.v1')
     if (saved) return readProject(saved)
@@ -111,6 +122,10 @@ function upgrade(m: Project) {
   m.settings.styleSet ??= 'modern'
 }
 upgrade(map)
+let extending:''|'first'|'last'=''
+let magnet=true
+let drawing=false
+let category=''
 let dock: Route | undefined
 let pickingWalk = false
 let drafts: Record<string, string> = {}
@@ -217,6 +232,12 @@ function updatePanel() {
     crowd.mode = 'off'
     crowd.overlay.hidden = true
   }
+  const modes=category?subtools[category as Tool] as readonly string[]:[]
+  view.highlight=new Set(modes)
+  const showGuide=category && !selected && modes.length && !['terrain','island','erase'].includes(category)
+  const prefix=selected&&'points' in selected&&selected.kind!=='tunnel'?ui.editLine(selected,scale(),extending,magnet):
+    showGuide?'<div class="lb-discover"><button class="action secondary full" data-a="drawing">'+(drawing?'Bearbeiten aktivieren':'Nur zeichnen')+'</button><small>'+(drawing?'Freies Zeichnen aktiv.':'Leuchtende Punkte anklicken zum Bearbeiten. Strg hält die Zeichenfunktion aktiv.')+'</small></div>' +
+    (['road','rail'].includes(tool)?ui.snapOptions(magnet):''):''
   const content =
     tool === 'island'
       ? ui.islandPanel(island, shape, points.length, preview, !!map.islandRecipe, scale())
@@ -234,9 +255,9 @@ function updatePanel() {
               ? ui.connections(view.world.junctions, selected)
               : '')
           : gen
-            ? ui.generator(pending)
+            ? ui.generator(pending,map)
             : ui.toolOptions(tool, mode, !!points.length, scale(), map, view.survey.xray)
-  ui.panel(title, im, content, view.hidden, folded, expanded, !!selected || !gen)
+  ui.panel(title, im, prefix+content, view.hidden, folded, expanded, !!selected || !gen)
   for (const e of inspector.querySelectorAll<HTMLDetailsElement>('details'))
     e.open = unfolded.has(e.dataset.fold)
   if (expanded) inspector.scrollTop = inspector.scrollHeight
@@ -251,7 +272,7 @@ function updateButtons() {
 }
 function save() {
   try {
-    localStorage.setItem(KEY, JSON.stringify(map))
+    localStorage.setItem((window as any).__lbProject?'ue.draft.'+location.pathname:KEY, JSON.stringify(map))
     el('#saved').dataset.tip = 'Lokal gespeichert'
   } catch {
     el('#saved').dataset.tip = 'Lokaler Speicher voll'
@@ -285,7 +306,7 @@ function commit(adjust = true) {
             break
           }
           if (!old || JSON.stringify(old.points) !== JSON.stringify(r.points))
-            attach(map, r, old, snap ? 14 : 7)
+            attach(map, r, old, magnet ? .1 : .001)
         }
       }
     for (const r of map.routes)
@@ -315,6 +336,8 @@ function load(m: Project) {
   if (!m.routes.some((r) => r.kind === 'tunnel')) view.survey.xray = false
   dock = undefined
   map = m
+  stopQuest()
+  category=extending='';view.highlight.clear();view.snapTarget=undefined;view.questStops=[]
   upgrade(map)
   dims.textures = {}
   drafts = {}
@@ -334,6 +357,8 @@ function load(m: Project) {
   inspector.classList.remove('open')
   updatePanel()
   commit(false)
+  view.light(map.hour??14)
+  view.reset()
 }
 function history(back: boolean) {
   if (preview) {
@@ -365,6 +390,9 @@ function choose(next: Tool, sub?: Mode) {
   selected = null
   dock = undefined
   tool = next
+  stopQuest()
+  category=next
+  extending='';drawing=false;view.snapTarget=undefined;view.questStops=[]
   if (!map.routes.some((r) => r.kind === 'tunnel')) view.survey.xray = false
   if (next === 'island') {
     for (const layer of ['water', 'terrain', 'forest'] as const) view.hidden.delete(layer)
@@ -564,24 +592,56 @@ function closestTrack(p: Point, kind: string) {
   for (const v of profile) if (dist(near.point, v) < dist(near.point, bestPoint)) bestPoint = v
   return { ...near, route, y: bestPoint.y }
 }
+function captureLine(p:Point,kind:string,skip?:Route){
+ view.snapTarget=undefined
+ if(!magnet||!['road','foot','bike','rail'].includes(kind))return
+ const nearby=map.routes.filter(r=>r!==skip&&!view.hidden.has(layerOf(r))&&(kind==='rail'?r.kind==='rail':r.kind===kind||r.kind==='road'))
+ const limit=clamp(15/view.scale,1.8,25)
+ let best=limit
+ let target:Point|undefined
+ for(const r of nearby)for(const end of [r.points[0],r.points.at(-1)!]){
+   const d=dist(end,p)
+   if(d<best){best=d;target=end}
+ }
+ if(!target)for(const r of nearby){
+   const n=nearest(p,r)
+   if(n.d<best){best=n.d;target=n.point}
+ }
+ if(target)return view.snapTarget={x:target.x,z:target.z}
+}
+function appendPoint(r:Route,raw:Point){
+ const point=captureLine(raw,r.kind,r)??raw
+ const start=extending==='first'
+ const anchors=knots(r)
+ const end=anchors.at(start?0:-1)!
+ if(dist(point,end)<.5){notify('Zu nah am letzten Punkt.');return}
+ checkpoint()
+ r.knots=anchors
+ const v={...point,...(r.kind==='river'?{width:end.width??r.w}:{})}
+ // Preserve the existing endpoint tangent when extending a smoothed route.
+ const side=start?'outgoing':'incoming'
+ const tangent=lever(anchors,start?0:anchors.length-1,side,r.smooth)
+ if(!end[side])end[side]={x:tangent.x-end.x,z:tangent.z-end.z}
+ if(start)anchors.unshift(v);else anchors.push(v)
+ resample(r)
+ view.active=start?0:anchors.length-1
+ view.snapTarget=undefined
+ commit()
+ updatePanel()
+}
 function snapPoint(p: Point) {
+  view.snapTarget=undefined
+  if(isLine()){
+    const exact=captureLine(p,mode)
+    if(exact)return exact
+  }
   if (isLine() && dims.branch && !points.length && (mode === 'road' || mode === 'rail')) {
     if (dock) return nearest(p, dock).point
     const n = closestTrack(p, mode)
     if (n && n.d < Math.max(n.route.w, 15)) return n.point
   }
-  if (!snap) return p
-  let res = { x: Math.round(p.x / 10) * 10, z: Math.round(p.z / 10) * 10 },
-    best = 13
-  for (const r of map.routes) {
-    if (r.kind === 'river' && mode !== 'river') continue
-    const n = nearest(p, r)
-    if (n.d < best) {
-      best = n.d
-      res = n.point
-    }
-  }
-  return res
+  if(!snap)return p
+  return {x:Math.round(p.x/10)*10,z:Math.round(p.z/10)*10}
 }
 function layPath(freehand = false) {
   if (points.length < 2) {
@@ -607,6 +667,7 @@ function layPath(freehand = false) {
       w: dims.w,
       depth: dims.depth,
       bank: dims.bank,
+      beach:dims.beach,shore:dims.shore,
       points: path,
     }
     initKnots(river, points, dims.smooth)
@@ -618,6 +679,7 @@ function layPath(freehand = false) {
     editRiver(river)
   } else {
     const r: Route = { id: 'r' + uid(), kind: mode as RouteKind, points: path, w: dims.w }
+    if(mode==='pier'||mode==='foot'||mode==='bike')initKnots(r,points,dims.smooth,freehand&&points.length>6)
     if (mode === 'road' || mode === 'rail') {
       initKnots(r, points, dims.smooth, points.length > 10)
       if (r.points.length < 2) {
@@ -669,7 +731,7 @@ function layPath(freehand = false) {
         return
       }
       if (cut) notify('Strecke bis zum letzten sicheren Landpunkt gekürzt.')
-      attach(map, r, undefined, snap ? 14 : 7)
+      attach(map, r, undefined, magnet ? .1 : .001)
     }
     map.routes.push(r)
     unhide(layerOf(r))
@@ -689,7 +751,7 @@ function layPath(freehand = false) {
 }
 function placement(p: Point) {
   const { w, d, h, rotate } = dims,
-    angle = (rotate * Math.PI) / 180
+    angle = mode==='lamp'?lampAngle(map,p):(rotate * Math.PI) / 180
   const transit = mode === 'station' || mode === 'stop'
   if (dims.align && transit) {
     const target = closestTrack(p, mode === 'station' ? 'rail' : 'any')
@@ -835,9 +897,27 @@ function rename() {
 const dice = () => Math.floor(10000 + Math.random() * 90000)
 async function action(a: string) {
   tip.hidden = true
-  if (preview && ['save', 'glb', 'png', 'ue', 'godot', 'r16', 'quests', 'walk'].includes(a)) {
+  if (preview && ['save', 'glb', 'png', 'ue', 'r16', 'quests', 'walk'].includes(a)) {
     popup.hidden = true
     notify('Bitte zuerst die Insel übernehmen oder die Vorschau verwerfen.')
+    return
+  }
+  if(a==='drawing'){drawing=!drawing;updatePanel();return}
+  if(a==='magnet'){magnet=!magnet;view.snapTarget=undefined;updatePanel();view.outline(selected,points);return}
+  if(a.startsWith('extend-')){
+    extending=a==='extend-first'?'first':a==='extend-last'?'last':''
+    view.snapTarget=undefined
+    if(selected&&'points' in selected)view.active=extending==='first'?0:knots(selected).length-1
+    view.outline(selected);updatePanel();return
+  }
+  if(a==='tile-left'||a==='tile-right'){
+    if(boundsOf(map).count>=5)return
+    checkpoint()
+    extendWorld(map,a==='tile-left'?'left':'right')
+    commit(false)
+    view.reset()
+    updatePanel()
+    notify('Kachel ergänzt · '+boundsOf(map).count*map.settings.size+' m Gesamtbreite')
     return
   }
   if (a.startsWith('edges-')) {
@@ -1111,7 +1191,6 @@ async function action(a: string) {
       case 'open':
         file.click()
         break
-      case 'godot':
       case 'ue':
       case 'glb':
       case 'png':
@@ -1120,16 +1199,10 @@ async function action(a: string) {
         notify('Export wird vorbereitet …', 60000)
         try {
           await exportFile(view, a)
-          if (a === 'godot') {
-            ui.dialog(
-              '<p>Lege die .godot.json und den Ordner addons aus dem Paket in dein Godot-Projekt. Weise die Datei einem LevelBox3D-Node zu und wähle Importieren.</p>',
-              'Godot 4.4+',
-            )
-            notify('Godot-Datei exportiert')
-          } else if (a === 'ue') {
+          if (a === 'ue') {
             notify('Unreal-Datei exportiert')
             ui.dialog(
-              '<p>Wähle die Datei im Blueprint „BP_LevelBox“ unter Source File. Mit „Import Level Box“ legst du Gelände, Strecken und Instanzen an.</p><p>Die Anleitung und das UE-Plugin findest du im Level-Box-Paket. Die Datei enthält die gesamte Karte einschließlich ausgeblendeter Ebenen.</p>',
+              '<p>Wähle die exportierte Datei am Karten-Actor BP_LB_Map und starte unter Werkzeuge den Level-Box-Import. Der Export enthält alle Ebenen, auch ausgeblendete.</p>',
               'Unreal Engine',
             )
           } else if (a === 'r16') {
@@ -1233,8 +1306,14 @@ document.addEventListener('change', (e) => {
     updatePanel()
     return
   }
-  if (k === 'smooth' && selected?.kind === 'river') {
+  if(k==='shore'){
+    if(selected?.kind==='river'){checkpoint();selected.shore=input.value as Route['shore'];commit()}
+    updatePanel()
+    return
+  }
+  if (k === 'smooth' && selected && 'points' in selected && selected.kind!=='tunnel') {
     checkpoint()
+    selected.knots??=knots(selected)
     selected.smooth = input.checked
     resample(selected)
     commit()
@@ -1324,6 +1403,7 @@ document.addEventListener('change', (e) => {
       'nodeWidth',
       'depth',
       'bank',
+      'beach',
       'rotate',
       'w',
       'h',
@@ -1419,7 +1499,7 @@ function hit(e: PointerEvent, objects = false) {
   return result
 }
 function moveEntity(e: Entity, old: Entity, dx: number, dz: number) {
-  const shift = (p: Point) => ({ x: clamp(p.x + dx, -500, 500), z: clamp(p.z + dz, -500, 500) })
+  const shift = (p: Point) => ({ x: clamp(p.x + dx,boundsOf(map).min,boundsOf(map).max), z: clamp(p.z + dz, -500, 500) })
   if ('points' in e && 'points' in old) {
     e.points = old.points.map(shift)
     if (old.knots) e.knots = old.knots.map((k) => ({ ...k, ...shift(k) }))
@@ -1488,7 +1568,7 @@ canvas.onpointerdown = (e) => {
   if (
     selected &&
     'points' in selected &&
-    (routeType(selected) || selected.kind === 'river' || selected.kind === 'tunnel')
+    !extending
   ) {
     const g = view.grips
       .slice()
@@ -1514,6 +1594,33 @@ canvas.onpointerdown = (e) => {
       }
       view.outline(selected)
       return
+    }
+  }
+  if(pickingQuest){
+    const target=view.hitGuide(x,y)?.entity??view.pick(x,y,true)?.entity
+    const q=map.quests?.[activeQuest]
+    drag=undefined;touches.delete(e.pointerId)
+    if(q&&target&&'x' in target&&target.id&&target.role){
+      checkpoint()
+      const notes=q.notes??=q.steps.map(()=>'')
+      q.steps.push(target.id);notes.push('')
+      save();stopQuest();view.outline(null);showQuest()
+    }else notify('Wähle ein Gebäude mit einer Rolle.')
+    return
+  }
+  if(extending&&selected&&'points' in selected){
+    const target=view.pick(x,y)
+    if(target)appendPoint(selected,target.p)
+    touches.delete(e.pointerId);drag=undefined
+    return
+  }
+  if(!e.ctrlKey&&!drawing&&!points.length&&!tunnelling()&&tool!=='select'&&tool!=='erase'&&!isBrush() || (!e.ctrlKey&&!drawing&&!points.length&&(tool==='water'||tool==='forest'))){
+    const match=view.hitGuide(x,y)
+    if(match){
+      selected=match.entity;view.active=match.i
+      tool='select';view.snapTarget=undefined
+      view.outline(selected);updateButtons();updatePanel()
+      inspector.scrollTop=0;drag=undefined;touches.delete(e.pointerId);return
     }
   }
   if (tool === 'people') {
@@ -1587,6 +1694,12 @@ canvas.onpointermove = (e) => {
     }
   }
   if (!drag) {
+    if(extending&&selected&&'points' in selected){
+      const target=view.pick(x,y)
+      const end=selected.points.at(extending==='first'?0:-1)!
+      if(target)view.outline(selected,[end,captureLine(target.p,selected.kind,selected)??target.p])
+      return
+    }
     if (
       tool === 'select' ||
       tool === 'pan' ||
@@ -1648,7 +1761,7 @@ canvas.onpointermove = (e) => {
       u = (x - drag.ox) / view.scale,
       v = (y - drag.oy) / view.scale / (view.plan ? 1 : Math.sin(view.tilt))
     let point = {
-      x: clamp(g.p.x + u * Math.cos(angle) + v * Math.sin(angle), -500, 500),
+      x: clamp(g.p.x + u * Math.cos(angle) + v * Math.sin(angle),boundsOf(map).min,boundsOf(map).max),
       z: clamp(g.p.z - u * Math.sin(angle) + v * Math.cos(angle), -500, 500),
     }
     if (g.kind === 'width') {
@@ -1661,17 +1774,10 @@ canvas.onpointermove = (e) => {
         maxWidth,
       )
     } else if (g.kind === 'anchor') {
-      if (snap) {
-        const targets = map.routes
-          .filter((t) => t !== r && t.kind === r.kind)
-          .map((t) => nearest(point, t))
-          .sort((a, b) => a.d - b.d)
-        point =
-          targets[0]?.d < 12
-            ? targets[0].point
-            : { x: Math.round(point.x / 10) * 10, z: Math.round(point.z / 10) * 10 }
-      }
-      Object.assign(k, point)
+      const target=captureLine(point,r.kind,r)
+      if(target)point=target
+      else if(snap)point={x:Math.round(point.x/10)*10,z:Math.round(point.z/10)*10}
+      Object.assign(k,point)
     } else if (g.kind !== 'plus') k[g.kind] = { x: point.x - k.x, z: point.z - k.z }
     resample(r)
     view.outline(r)
@@ -1720,6 +1826,7 @@ canvas.onpointerup = (e) => {
   touches.delete(e.pointerId)
   if (!drag || drag.id !== e.pointerId) return
   const d = drag
+  view.snapTarget=undefined
   drag = undefined
   if (d.action === 'bore' && d.p && tunnelling()) {
     const p = hit(e)?.p
@@ -1823,6 +1930,8 @@ document.addEventListener('keydown', (e) => {
   }
   if (box.open || ['INPUT', 'SELECT', 'TEXTAREA'].includes((e.target as Element).tagName) || drag) return
   const key = e.key.toLowerCase()
+  if(pickingQuest&&key==='escape'){void action('quests');return}
+  if(extending&&(key==='enter'||key==='escape')){e.preventDefault();void action('extend-done');return}
   if (key === 'tab' && e.target === document.body) {
     e.preventDefault()
     void action('walk')
@@ -1985,6 +2094,75 @@ async function uploadTexture(input: HTMLInputElement) {
     notify('Verwende PNG, JPG oder WebP bis 16 MB.')
   }
 }
+let activeQuest=0, pickingQuest=false
+function showQuest(){
+  activeQuest=clamp(activeQuest,0,Math.max(0,(map.quests?.length??0)-1))
+  ui.questWindow(map,selected,activeQuest)
+}
+function questAction(cmd:string,i:string,k:string){
+ if(cmd==='editq'){activeQuest=+i;showQuest();return}
+ const q=map.quests?.[activeQuest]
+ if(cmd==='mapq'||cmd==='pickq'){
+   if(!q)return
+   box.close()
+   choose('select')
+   view.hidden.delete('buildings')
+   view.visibility()
+   view.questStops=q.steps.map(id=>map.objects.find(o=>o.id===id))
+   pickingQuest=cmd==='pickq'
+   if(pickingQuest)view.highlight=new Set(map.objects.filter(o=>o.role).map(o=>o.kind))
+   view.outline(null)
+   const back=document.createElement('button')
+   back.id='quest-return';back.dataset.a='quests';back.className='action primary'
+   back.textContent=pickingQuest?'Ort anklicken · Zurück zur Quest':q.name+' · Zurück zur Quest'
+   document.body.append(back)
+   notify(pickingQuest?'Gebäude auswählen · Esc zum Abbrechen':'Nummerierte Stationen · Verbindung als Luftlinie')
+   return
+ }
+ const name=el<HTMLInputElement>('#quest-name').value.trim()
+ if(cmd==='newq'&&!name){el<HTMLInputElement>('#quest-name').focus();return}
+ if(cmd==='dropq'&&!confirm('Questlinie „'+q?.name+'“ löschen?'))return
+ const id=document.querySelector<HTMLSelectElement>('#target-'+activeQuest)?.value
+ if((cmd==='addq'||cmd==='setq')&&!id)return
+ checkpoint()
+ const all=map.quests??=[]
+ if(cmd==='newq'){
+   all.push({id:'q'+uid(),name,steps:[],notes:[]});activeQuest=all.length-1
+ }else if(q){
+   const notes=q.notes??=q.steps.map(()=>'')
+   const j=+k
+   if(cmd==='dropq')all.splice(activeQuest,1)
+   else if(cmd==='copyq'){all.push({...structuredClone(q),id:'q'+uid(),name:q.name.slice(0,51)+' · Kopie'});activeQuest=all.length-1}
+   else if(cmd==='addq'){q.steps.push(id!);notes.push('')}
+   else if(cmd==='setq')q.steps[j]=id!
+   else if(cmd==='rmq'){q.steps.splice(j,1);notes.splice(j,1)}
+   else if(cmd==='upq'||cmd==='downq'){
+     const at=j+(cmd==='upq'?-1:1)
+     for(const list of [q.steps,notes])list.splice(at,0,...list.splice(j,1))
+   }
+ }
+ save();showQuest();updatePanel()
+}
+document.addEventListener('change',e=>{
+ const field=e.target as HTMLInputElement
+ const q=map.quests?.[activeQuest]
+ if(!field.dataset.qfield||!q)return
+ checkpoint()
+ if(field.dataset.qfield==='name'){
+   q.name=field.value.trim()||q.name;field.value=q.name
+   const label=box.querySelector('.lb-tab.on span')
+   if(label)label.textContent=q.name
+ }else if(field.dataset.qfield==='description')q.description=field.value
+ else (q.notes??=q.steps.map(()=>''))[Number(field.dataset.index)]=field.value
+ save()
+})
+function stopQuest(){
+  pickingQuest=false
+  document.querySelector('#quest-return')?.remove()
+  view.questStops=[]
+  view.highlight.clear()
+}
+
 function extra(a: string) {
   const [cmd, i, k] = a.split('-')
   const road = selected && 'points' in selected ? selected : undefined
@@ -2071,21 +2249,10 @@ function extra(a: string) {
       box.close()
       updatePanel()
     }
-  } else if (a === 'quests') ui.questWindow(map, selected)
-  else if (['newq', 'addq', 'dropq', 'rmq', 'upq'].includes(cmd)) {
-    const name = el<HTMLInputElement>('#quest-name').value.trim()
-    if (cmd === 'newq' && !name) return true
-    checkpoint()
-    const quests = (map.quests ??= []),
-      q = quests[+i]
-    if (cmd === 'newq') quests.push({ id: 'q' + uid(), name, steps: [] })
-    else if (cmd === 'dropq') quests.splice(+i, 1)
-    else if (cmd === 'addq') q.steps.push(el<HTMLSelectElement>('#target-' + i).value)
-    else if (cmd === 'rmq') q.steps.splice(+k, 1)
-    else q.steps.splice(+k - 1, 0, ...q.steps.splice(+k, 1))
-    save()
-    ui.questWindow(map, selected)
-    updatePanel()
+  } else if(a==='quests'){
+    stopQuest();view.outline(selected);showQuest()
+  } else if(['newq','addq','dropq','rmq','upq','downq','setq','editq','copyq','mapq','pickq'].includes(cmd)){
+    questAction(cmd,i,k)
   } else if (cmd === 'goto') {
     const o = map.objects.find((o) => o.id === i)
     if (!o) return true
@@ -2315,4 +2482,26 @@ async function npcChange(input: HTMLInputElement) {
   if (key === 'npcHeight') n.cm = +value
   if (key === 'npcSpeed') n.speed = +value
   peopleChanged()
+}
+
+if ((window as any).__lbProject) {
+ const send=document.createElement('button')
+ send.id='send-ue'
+ send.className='action primary'
+ send.textContent='An Unreal senden'
+ send.style.cssText='padding:0 12px;min-height:34px;flex-shrink:0'
+ document.querySelector('header [data-a="export"]')!.before(send)
+ send.addEventListener('click',async e=>{
+  e.preventDefault();e.stopPropagation()
+  if(preview || points.length){notify('Laufende Bearbeitung zuerst abschließen oder abbrechen.');return}
+  send.disabled=true
+  try{
+   const body=JSON.stringify(map)
+   readProject(body)
+   const result=await fetch(location.pathname,{method:'POST',headers:{'Content-Type':'application/json'},body})
+   if(!result.ok)throw Error('Transfer failed')
+   notify('Entwurf übertragen. In Unreal die Platzierung wählen.',5000)
+  }catch{notify('Übertragung fehlgeschlagen. Projekt exportieren und die Sitzung erneut öffnen.',6500)}
+  finally{send.disabled=false}
+ })
 }

@@ -138,7 +138,7 @@ try {
   await page.keyboard.press('Escape')
   assert(!(await page.locator('body.walking').count()))
   console.log('Quest location, look menu and walking passed')
-  const data = JSON.parse((await down('godot', 'studio.godot.json')).toString())
+  const data = JSON.parse((await down('ue', 'studio.ue.json')).toString())
   assert.equal(data.Quests[0].Steps[0], m.objects.at(-1).id)
   assert(data.Surfaces.some((s) => s.MaterialKey.startsWith('surface_') && s.UVs.length > 10))
   await click('close')

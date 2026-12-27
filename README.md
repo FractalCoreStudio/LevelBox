@@ -1,6 +1,16 @@
-# Level Box 0.7
+# Level Box 0.11
 
-Ein eigenständiger Karteneditor für frühe Level-Blockouts. Öffne **LevelBox.html** per Doppelklick in einem aktuellen Browser mit WebGL 2. Die Datei enthält die Anwendung, die Schrift und die Vorschaubilder. Es ist kein Konto erforderlich.
+[Webeditor starten](https://fractalcorestudio.github.io/LevelBox/) · [Unreal Studio für UE 5.9](Unreal/UE59/README.md) · [Roadmap](ROADMAP.md)
+
+Level Box ist ein 2D- und 3D-Karteneditor für Level-Blockouts. Öffne den Editor im Browser oder lade [LevelBox.html](LevelBox.html) für die Offline-Nutzung herunter. Die Anwendung benötigt WebGL 2 und speichert Entwürfe lokal im Browser.
+
+## Neu in 0.11
+
+- Straßen rasten an Strecken und Endpunkten ein. Straßen, Flüsse und Stege lassen sich an beiden Enden verlängern, die Werkzeugkategorien markieren passende Kontrollpunkte.
+- Flussprofile mit variabler Breite, Tiefe und Ufergestaltung für Sand, Fels und Wiese.
+- Questlinien mit Suchfunktion, Kartenansicht, Zielbeschreibungen und editierbarer Reihenfolge.
+- Straßenlaternen mit Ausrichtung zum nächsten Weg, Nachtbeleuchtung und Lichtquellen im Unreal- und GLB-Export.
+- Bis zu fünf horizontal verbundene Geländekacheln. Die vorhandene Geometrie behält Koordinaten und Maßstab.
 
 ## Einstieg
 
@@ -8,7 +18,7 @@ Ein eigenständiger Karteneditor für frühe Level-Blockouts. Öffne **LevelBox.
 2. **Formen.** Hebe mit dem Gelände-Werkzeug Hügel an, senke Flächen ab oder ebne sie auf die Höhe des ersten Pinselpunkts. Seen und Flüsse schneiden das Gelände bis unter den gemeinsamen Wasserspiegel. Verwende den Waldpinsel für Baumgruppen.
 3. **Erschließen.** Wähle Straße oder Gleise. Ziehe direkt oder setze Punkte und bestätige mit Enter, Doppelklick oder „Linie abschließen“. Esc bricht ab. Die Option „Bebauung“ platziert beim Abschließen einer Straße auf geeigneten Grundstücken Häuser oder Läden. Brücken entstehen bei niedrigen Ufer- und Wasserabschnitten. Beim Tunnel setzt du nur die beiden Portale.
 4. **Platzieren.** Klicke für einzelne Gebäude, Bäume, Plätze und Haltestellen. Zeichne Stege vom Land ins Wasser. Mit V wechselst du zur Auswahl. Klicke ein Objekt an, ändere seine Maße, ziehe es oder entferne es mit Entf. R dreht platzierbare Objekte um 45 Grad.
-5. **Prüfen.** Ziehen mit der rechten Maustaste dreht die 3D-Ansicht. Wenn du außerhalb der Karte auf dem freien Raster zu ziehen beginnst, verschiebst du die Kamera mit jedem Werkzeug. Begonnene Linien bleiben erhalten. Auf der Karte funktioniert das auch mit der mittleren Maustaste oder Leertaste und Ziehen. Das Mausrad zoomt. 0 passt die Karte ein. Die 2D-Ansicht hilft beim präzisen Zeichnen. Der Magnet richtet Punkte an einem Raster und nahe gelegenen Strecken aus. Auf kleinen Bildschirmen öffnen die Regler oben rechts die Werkzeugoptionen. Ein Tipp auf die Karte schließt sie.
+5. **Prüfen.** Ziehen mit der rechten Maustaste dreht die 3D-Ansicht. Wenn du außerhalb der Karte auf dem freien Raster zu ziehen beginnst, verschiebst du die Kamera mit jedem Werkzeug. Begonnene Linien bleiben erhalten. Auf der Karte funktioniert das auch mit der mittleren Maustaste oder Leertaste und Ziehen. Das Mausrad zoomt. 0 passt die Karte ein. Die 2D-Ansicht hilft beim präzisen Zeichnen. Der Straßenfang richtet Punkte an Enden und Fahrbahnmitten aus. Der Rasterfang lässt sich separat aktivieren. Auf kleinen Bildschirmen öffnen die Regler oben rechts die Werkzeugoptionen. Ein Tipp auf die Karte schließt sie.
 6. **Sichern.** Die letzte bearbeitete Karte wird lokal im Browser abgelegt. Jeder neue Entwurf belegt denselben Speicherplatz. Für getrennte Projekte verwende **Strg+S** oder **Exportieren → Projektdatei**. Die JSON-Datei öffnest du über das Kartenmenü. Die Rückgängig-Historie gilt für die aktuelle Sitzung. Beim Öffnen als lokale Datei kann der Browser die Speicherung einschränken.
 
 ## Straßen und Gleise
@@ -24,7 +34,7 @@ Ein eigenständiger Karteneditor für frühe Level-Blockouts. Öffne **LevelBox.
 2. **X** schaltet die Röntgenansicht ein und aus. Beim Start des Werkzeugs ist sie aktiv. Die türkise Linie zeigt die Achse des Tunnels durch den Berg. Mit **V** kannst du sie auch unter dem Gelände anklicken. Ziehe A oder B zum Versetzen. Der Längsschnitt zeigt die Steigung und die maximale Höhe des Geländes über dem Scheitel der Röhre. Bei fehlender Überdeckung erscheint ein Hinweis.
 3. **Ab A gehen** und **Ab B gehen** versetzen dich an den jeweiligen Eingang. Bewege dich mit WASD und kehre mit Esc zum Bearbeiten zurück.
 
-Der Editor schneidet die Durchbrüche in die 3D-Geometrie. GLB und die Szenendateien für Unreal und Godot enthalten diese Flächen. Das R16-Höhenfeld enthält nur die Oberfläche des Berges. Die Verkehrsvorschau behandelt die Röhre als eigenes Bauwerk ohne automatische Verkehrsverbindung zu anderen Straßen. Ältere Projekte mit zusätzlichen Tunnelpunkten behalten ihre Linienführung.
+Der Editor schneidet die Durchbrüche in die 3D-Geometrie. GLB und die Szenendateien für Unreal enthalten diese Flächen. Das R16-Höhenfeld enthält nur die Oberfläche des Berges. Die Verkehrsvorschau behandelt die Röhre als eigenes Bauwerk ohne automatische Verkehrsverbindung zu anderen Straßen. Ältere Projekte mit zusätzlichen Tunnelpunkten behalten ihre Linienführung.
 
 ## Inselgenerator
 
@@ -111,17 +121,14 @@ Wähle ein Gebäude mit **V**, trage einen Namen ein und lege die Nutzung fest. 
 ## Export
 
 - **Unreal Engine (.levelbox.ue.json)** enthält alle Ebenen, Flächen mit Vertex-Farben, Strecken, Knoten sowie Objekt- und Anschlussdaten für das Level-Box-Plugin. Die Koordinaten sind in Zentimetern mit Z nach oben angegeben. Gebäude und Bäume werden als austauschbare Platzhalter übertragen.
-- **Godot 4 (.levelbox.godot.json)** enthält das gemeinsame Engine-Datenmodell mit Bildern, UVs und Questorten. Der native [Godot-Importer](Godot/README.md) erzeugt Path3D, Marker3D, ArrayMesh und MultiMeshInstance3D. 
 - **3D-Modell (.glb)** enthält sichtbare Ebenen als getrennte, statische Dreiecksnetze. Eine glTF-Einheit entspricht einem Meter. Den Mittelpunkt bildet die Kartenmitte auf Meereshöhe. Farben liegen im Attribut COLOR_0. Geometrie kann am Rand leicht über die Terrainfläche hinausragen. Für reine Whiteboxes kannst du z. B. die Vegetation vor dem Export ausblenden.
 - **Projektdatei (.levelbox.json)** erhält alle Ebenen, den Seed, die Höhen und die editierbaren Objekte. Auch ausgeblendete Elemente bleiben erhalten. Über das Kartenmenü lassen sich ältere Mapform-Projektdateien öffnen. Beim nächsten Speichern entsteht eine Level-Box-Datei.
-- **Höhenkarte (.r16)** enthält nur die Geländeoberfläche für eine editierbare Unreal Landscape. Die Datei speichert 1009 × 1009 vorzeichenlose 16-Bit-Werte im Little-Endian-Format, zeilenweise von Nord nach Süd. Der Wert 32768 entspricht dem Wasserspiegel. Das Höhenraster wird linear auf das Zielformat interpoliert.
+- **Höhenkarte (.r16)** enthält nur die Geländeoberfläche für eine editierbare Unreal Landscape. Die Datei speichert bei einer Kachel 1009 × 1009 vorzeichenlose 16-Bit-Werte im Little-Endian-Format, zeilenweise von Nord nach Süd. Der Wert 32768 entspricht dem Wasserspiegel. Das Höhenraster wird linear auf das Zielformat interpoliert. Jede weitere Kachel ergänzt 1008 Spalten.
 - **Ansicht (.png)** speichert die aktuelle Kamera ohne Bedienoberfläche und Arbeitsraster.
 
 ### Unreal Engine
 
-Für **Blueprints und PCG** enthält der Ordner [Unreal](Unreal/README.md) ein Quellcode-Plugin für UE 5.5 mit Anleitung. Nach dem Kompilieren erzeugt das Editor-Skript `SetupLevelBox.py` einen anpassbaren Actor-Blueprint, einen PCG-Graphen und ein Material im Projekt. Wähle am Actor die exportierte Unreal-Datei und klicke auf **Import Level Box**. In **Rules** kannst du pro Slot eigene statische Meshes aus dem Content Browser und mehrere Varianten eintragen. Platziere bei Bedarf einen Socket namens `LB_Base` auf dem jeweiligen Mesh. Nutze **Rebuild Instances**, um deine Änderungen anzuwenden.
-
-Der PCG-Graph platziert Objekte anhand der Sockets. Ohne Graph oder für deaktivierte PCG-Regeln fasst der Actor Instanzen nach Mesh in HISM-Komponenten zusammen. Straßen- und Gleisflächen werden zusätzlich zu ihren Splines als feste Geometrie importiert. Für Änderungen an den Flächen bearbeite das Projekt in Level Box und exportiere es erneut. Das Plugin ist für UE 5.5 vorbereitet, die Kompilierung und Ausführung in Unreal sind noch ungeprüft.
+Für Unreal Engine 5.9 enthält [Unreal Studio](Unreal/UE59/README.md) das Editor-Plugin, Blueprints, PCG und Beispielinhalte. Das Panel bietet Generatorvorschau, Platzierungsmodi und eine lokale Verbindung zur Weboberfläche. Alternativ lässt sich eine .levelbox.ue.json am Karten-Actor importieren. Der [Quellstand für UE 5.5](Unreal/README.md) ist für ältere Projekte im Repository verfügbar.
 
 Für ein statisches Modell öffne die GLB-Datei mit dem glTF-/Interchange-Import deiner Engine-Version. Falls die Flächen weiß erscheinen, verbinde im Material den RGB-Ausgang von Vertex Color mit Base Color. Für editierbares Gelände wähle im Landscape-Modus den Import aus einer Datei und gib die R16-Datei an. Verwende 1009 × 1009 Punkte, zum Beispiel 16 × 16 Komponenten mit je einem Abschnitt von 63 × 63 Quads. Setze Landscape Z auf Meereshöhe. Die Skalierung hängt von der gewählten Karte ab.
 
@@ -134,15 +141,13 @@ Für ein statisches Modell öffne die GLB-Datei mit dem glTF-/Interchange-Import
 
 Wenn du das Gelände per R16 aufbaust, blende die Geländeebene vor dem zusätzlichen GLB-Export aus. Prüfe bei der Kombination die Ausrichtung der Achsen, den Mittelpunkt und die Skalierung. Die Importvoreinstellungen unterscheiden sich je nach Engine-Version.
 
-### Godot und Unity
+### Weitere Engines
 
-Für die native Variante kopiere **Godot/addons/level_box** in den Ordner **addons** deines Projekts. Erstelle einen **LevelBox3D**-Node, wähle die Datei unter **Source File** und klicke **Importieren**. Für weitere Optionen siehe die [Godot-Anleitung](Godot/README.md).
-
-Für eine statische Szene in Godot 4 lege die GLB-Datei im Projektordner ab und ziehe die importierte Szene in eine 3D-Szene. In Unity verwende einen glTF-Importer mit Unterstützung für Vertex-Farben wie glTFast. Für begehbare Prototypen ergänze in der Zielengine Kollisionen und Navigation. Fahrzeuge, Tageslauf und Spiellogik werden nicht mitexportiert.
+GLB enthält statische Geometrie und die exportierten Lichtquellen. Prüfe Kollisionen und Navigation in deiner Zielengine. Eine native Godot-Integration ist in der [langfristigen Roadmap](ROADMAP.md) eingeordnet.
 
 ## Datenmodell und Entwicklung
 
-`levelbox-1` verwendet ein festes Koordinatensystem von −500 bis +500 in X und Z. Y ist die Höhe. Einheitsfaktor in Metern ist `settings.size / 1000`. Dieser Faktor skaliert das gesamte Modell einschließlich Straßen und Objekten. `heights` enthält 181 × 181 Höhenwerte in Zeilen von −Z nach +Z und innerhalb jeder Zeile von −X nach +X. `routes` enthält die Stützpunkte und Breiten der Strecken, `objects` die einzelnen Gebäude und Bäume. Winkel sind im Bogenmaß von +X in Richtung +Z angegeben. Seen sind Änderungen des Höhenfeldes. Sobald die Karte einen editierbaren Fluss enthält, speichert `ground` das Höhenfeld vor dem Flusseinschnitt. Seine Mittellinie und Breiten stehen als Route vom Typ `river` in `knots` und den daraus abgeleiteten `points`. `heights` enthält immer das fertige Gelände für die Anzeige und den Export.
+`levelbox-1` verwendet auf der Startkachel den Bereich −500 bis +500 in X und Z. Jede zusätzliche Kachel erweitert X um 1.000 Einheiten. Y ist die Höhe. Einheitsfaktor in Metern ist `settings.size / 1000`. Dieser Faktor skaliert das gesamte Modell einschließlich Straßen und Objekten. `heights` enthält 181 Zeilen mit jeweils 181 Höhenwerten pro Startkachel und 180 zusätzlichen Werten je weiterer Kachel in Zeilen von −Z nach +Z und innerhalb jeder Zeile von −X nach +X. `routes` enthält die Stützpunkte und Breiten der Strecken, `objects` die einzelnen Gebäude und Bäume. Winkel sind im Bogenmaß von +X in Richtung +Z angegeben. Seen sind Änderungen des Höhenfeldes. Sobald die Karte einen editierbaren Fluss enthält, speichert `ground` das Höhenfeld vor dem Flusseinschnitt. Seine Mittellinie und Breiten stehen als Route vom Typ `river` in `knots` und den daraus abgeleiteten `points`. `heights` enthält immer das fertige Gelände für die Anzeige und den Export.
 
 Für die Entwicklung aus dem Quellcode mit Node.js 22.12+ oder 24 und npm arbeite im entpackten Ordner.
 
@@ -163,8 +168,6 @@ npm run test:studio-model
 npm run test:landscape-model
 npm run test:landforms-model
 npm run test:people-model
-godot --headless --path Godot --script "$PWD/tests/native.gd" -- "$PWD/test-results/river.json" --river
-godot --headless --path Godot --script "$PWD/tests/native.gd" -- "$PWD/test-results/fixtures.json" --texture
 ```
 
 Die wesentlichen Module sind `src/model.ts` für Erzeugung und Höhenfeld, `src/island.ts` für die Inseln, `src/tunnels.ts` für die Durchbrüche, `src/survey.ts` für die Tunnelachsen und Inselkonturen, `src/rivers.ts` für Flussbett und Ufer, `src/lanes.ts` für Spurverteilung, `src/paths.ts` für Höhenprofile und Treppen, `src/network.ts` für Strecken und Knoten, `src/geometry.ts` für die Geometrie, `src/access.ts` für Eingänge und Fußweganschlüsse, `src/people.ts` für die Wegsuche, `src/figure.ts` und `src/crowd.ts` für die Figuren und ihre Bewegung, `src/view.ts` für Darstellung und Vorschau sowie `src/files.ts`, `src/unreal.ts` und `src/heightmap.ts` für den Austausch mit Engines. Der Editor zeigt Bäume mit bis zu acht gemeinsam genutzten Baumgeometrien als Instanzen an. Beim GLB-Export werden sie für den statischen Import in einer Ebene zusammengefasst. Die Lizenzen von Three.js, Lucide und Inter sind in der portablen HTML-Datei enthalten.

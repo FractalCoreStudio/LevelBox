@@ -1,3 +1,4 @@
+import { boundsOf } from './model'
 import { bands, corners, sideGap } from './edges'
 import {
   type Item,
@@ -153,7 +154,7 @@ export function walkAccess(
               q = { x, z },
               h = Math.min(height(m, x, z), height(graded, x, z))
             if (
-              Math.max(Math.abs(x), Math.abs(z)) > 500 ||
+              x<boundsOf(m).min || x>boundsOf(m).max || Math.abs(z)>500 ||
               h < 0.1 ||
               h > lerp(p.y, link.y, i / n) + 0.12 ||
               obstacles.some((lot) => footprint(lot, q, 0.95)) ||

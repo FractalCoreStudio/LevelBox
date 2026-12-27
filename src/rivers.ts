@@ -1,3 +1,4 @@
+import { boundsOf } from './model'
 import {
   type Project,
   type Point,
@@ -82,31 +83,48 @@ export function composeRivers(m: Project) {
   }
   const ground = (m.ground ??= m.heights.slice())
   const out = (m.heights = ground.slice())
-  for (const r of rivers) {
-    const bank = r.bank ?? 18,
-      depth = r.depth ?? 12
+  for(const r of rivers)riverCells(m,r,(idx,offset,radius)=>{
+    const h=ground[idx],bank=r.bank??18,depth=r.depth??12
+    const beach=r.shore==='sand'?r.beach??12:0
+    const t=clamp((offset-beach)/bank)
+    const shelf=Math.min(h,.35+Math.max(0,offset)*.09)
+    const y=offset<=0 ? -depth*(1-((offset+radius)/radius)**2)
+      : beach>0 ? lerp(shelf,h,t*t*(3-2*t))
+      : r.shore==='rock'?h*Math.sqrt(t):h*t*(2-t)
+    let shaped=y
+    if(offset>0&&r.shore&&r.shore!=='natural'){
+      const {nx,min}=boundsOf(m),x=min+idx%(nx+1)*STEP,z=Math.floor(idx/(nx+1))*STEP-500
+      const natural=clamp(offset/bank)
+      let blend=1
+      for(const path of m.routes)if(path.kind==='road'||path.kind==='rail'){
+        for(const v of [path.points[0],path.points.at(-1)!]){
+          blend=Math.min(blend,clamp((Math.hypot(v.x-x,v.z-z)-path.w-28)/15))
+        }
+      }
+      shaped=lerp(h*natural*(2-natural),y,blend)
+    }
+    if(shaped<out[idx])out[idx]=Math.round(shaped*100)/100
+  })
+}
+export function riverCells(m:Project,r:Route,visit:(idx:number,offset:number,radius:number)=>void){
+  const {min,nx}=boundsOf(m),bank=(r.bank??18)+(r.shore==='sand'?r.beach??12:0)
     for (let i = 1; i < r.points.length; i++) {
       const a = r.points[i - 1],
         b = r.points[i]
       const margin = Math.max(a.width ?? r.w, b.width ?? r.w) * 0.5 + bank
       const start = (u: number, v: number) => Math.max(0, Math.ceil((Math.min(u, v) - margin + 500) / STEP))
       const end = (u: number, v: number) => Math.min(N, Math.floor((Math.max(u, v) + margin + 500) / STEP))
-      const x0 = start(a.x, b.x),
-        x1 = end(a.x, b.x),
+      const x0 = Math.max(0, Math.ceil((Math.min(a.x,b.x)-margin-min)/STEP)),
+        x1 = Math.min(nx,Math.floor((Math.max(a.x,b.x)+margin-min)/STEP)),
         z0 = start(a.z, b.z),
         z1 = end(a.z, b.z)
       for (let j = z0; j <= z1; j++)
         for (let k = x0; k <= x1; k++) {
-          const idx = j * (N + 1) + k,
-            h = ground[idx]
-          const { d, radius } = edge(r, i, k * STEP - 500, j * STEP - 500)
-          if (d >= radius + bank) continue
-          const t = clamp((d - radius) / bank)
-          const y = d <= radius ? -depth * (1 - (d / radius) ** 2) : h * t * (2 - t)
-          if (y < out[idx]) out[idx] = Math.round(y * 100) / 100
+          const idx = j * (nx + 1) + k
+          const { d, radius } = edge(r, i, k * STEP + min, j * STEP - 500)
+          if(d<radius+bank)visit(idx,d-radius,radius)
         }
     }
-  }
 }
 
 export function bankNormal(points: Point[], i: number) {

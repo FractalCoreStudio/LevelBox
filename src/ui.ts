@@ -1,3 +1,4 @@
+import { boundsOf } from './model'
 import {
   ScanLine,
   TreePalm,
@@ -214,6 +215,8 @@ export const dims = {
   slopeLimit: 32,
   depth: 12,
   bank: 18,
+  shore:'natural' as Route['shore'],
+  beach:12,
   forwardLanes: 1,
   w: 16,
   d: 18,
@@ -324,7 +327,8 @@ const pictures: Record<string, string> = {
   valley: '/valley.webp',
   mountains: '/mountains.webp',
 }
-export function generator(s: Settings) {
+export function generator(s: Settings,m:Project) {
+  const b=boundsOf(m)
   return `<div class="field-title">Landschaft</div>
  <div id="presets">${Object.entries(presets)
    .slice(0, 3)
@@ -342,7 +346,11 @@ export function generator(s: Settings) {
  ${range('Walddichte', 'density', s.density, 0, 100, '%', Trees)}
  ${toggle('Straßen & Gebäude', 'town', s.town)}
  ${s.town ? fold('region', 'Region & Architektur', choice('Land', 'country', s.country ?? 'de', regions) + choice('Baustil', 'styleSet', s.styleSet ?? 'modern', styles)) : ''}
- </div>${textBtn('generate', RotateCw, 'Neu generieren', 'primary full')}${textBtn('quests', RouteIcon, 'Questlinien', 'secondary full')}`
+ </div>${textBtn('generate', RotateCw, 'Neu generieren', 'primary full')}${textBtn('quests', RouteIcon, 'Questlinien', 'secondary full')}
+  <div class="lb-tiles"><div class="line"><strong>Karte erweitern</strong><small>${b.count*m.settings.size} × ${m.settings.size} m</small></div>
+  <div class="lb-strip">${Array.from({length:b.count},(_,i)=>'<span class="'+(i===(m.tiles?.left??0)?'origin':'')+'">'+(i===(m.tiles?.left??0)?'Start':i+1)+'</span>').join('')}</div>
+  ${b.count<5?'<div class="lb-pair"><button class="action secondary" data-a="tile-left">+ Links</button><button class="action secondary" data-a="tile-right">Rechts +</button></div>':'<small>Fünf Kacheln erreicht</small>'}
+  <small>Jeweils ${m.settings.size} m ergänzen. Strg Z macht die Erweiterung rückgängig.</small></div>`
 }
 const layerIcons = {
   terrain: Mountain,
@@ -491,7 +499,9 @@ function profileChart(map: Project, r: Route) {
 function riverSettings(r: Partial<Route>, scale: number) {
   return (
     range('Tiefe', 'depth', r.depth ?? 12, 2, 34, ' m', undefined, scale) +
-    range('Uferbreite', 'bank', r.bank ?? 18, 6, 64, ' m', undefined, scale)
+    range('Uferbreite', 'bank', r.bank ?? 18, 6, 64, ' m', undefined, scale) +
+    choice('Uferprofil','shore',r.shore??'natural',{natural:'Natürlich',sand:'Sandstrand',meadow:'Wiese',rock:'Felsufer'}) +
+    (r.shore==='sand'?range('Strandbreite','beach',r.beach??12,1,80,' m',undefined,scale):'')
   )
 }
 export function toolOptions(
@@ -656,6 +666,17 @@ function dimensions(
   if (k !== 'tree') body += range('Drehung', 'rotate', d.rotate, 0, 360, '°')
   return body
 }
+export function editLine(r:Route,scale:number,side:string,magnet:boolean){
+ const len=r.points.slice(1).reduce((d,v,i)=>d+Math.hypot(v.x-r.points[i].x,v.z-r.points[i].z),0)
+ const snaps=['road','foot','bike','rail'].includes(r.kind)
+ return '<div class="lb-line"><div class="line"><strong>Verlauf</strong><small>'+ (len*scale).toFixed(1)+' m</small></div>'+
+  (side?'<button class="action primary full" data-a="extend-done">Verlängern beenden</button><small>Nächsten Punkt auf der Karte setzen. Enter zum Abschließen.</small>':
+  '<div class="lb-pair"><button class="action secondary" data-a="extend-first">+ Am Anfang</button><button class="action secondary" data-a="extend-last">Am Ende +</button></div>')+
+  (snaps?snapOptions(magnet):'')+'</div>'
+}
+export function snapOptions(on:boolean){
+ return '<button class="action secondary full lb-magnet '+(on?'enabled':'')+'" aria-pressed="'+on+'" data-a="magnet">'+icon(Magnet,15)+' Straßenfang '+(on?'an':'aus')+'</button>'
+}
 export function selection(o: Entity, map: Project, active = 0, entrance?: Entrance, xray = false) {
   const scale = map.settings.size / 1000
   if (o.kind === 'tunnel')
@@ -719,7 +740,7 @@ export function selection(o: Entity, map: Project, active = 0, entrance?: Entran
       : '') +
     (entrance && 'x' in o ? entranceOptions(o, entrance, map) : '') +
     body +
-    ('points' in o && (o.kind === 'road' || o.kind === 'rail')
+    ('points' in o
       ? `<p class="hint">Weiße Punkte verschieben · + fügt einen Punkt ein. Ziehe die blauen Griffe, um die Kurve zu formen.</p>` +
         textBtn('remove-knot', Minus, 'Aktiven Punkt entfernen', 'secondary full') +
         textBtn('straighten', Spline, 'Tangenten zurücksetzen', 'secondary full')
@@ -745,8 +766,7 @@ export const projectMenu = () =>
 export const exportMenu = () =>
   `<div class="menuhead">Karte exportieren</div>${[
     ['ue', Boxes, 'Unreal Engine', 'Level Box · PCG & Blueprints'],
-    ['godot', Boxes, 'Godot 4', 'Level Box · Pfade & Instanzen'],
-    ['glb', FileBox, '3D-Modell', 'GLB · Unreal, Unity, Godot'],
+    ['glb', FileBox, '3D-Modell', 'GLB · sichtbare Ebenen und Lichter'],
     ['r16', Mountain, 'Höhenkarte', 'R16 · Unreal Landscape'],
     ['save', FileJson2, 'Projektdatei', 'JSON · editierbare Karte'],
     ['png', Image, 'Ansicht als Bild', 'PNG · ohne Oberfläche'],
@@ -866,34 +886,56 @@ export function lookPanel(view: { look: keyof typeof looks; hour: number; cycle:
  <div class="times">${[6, 12, 18, 23].map((h) => `<button data-a="hour-${h}">${timecode(h)}</button>`).join('')}</div>
  ${toggle('Tageslauf · 60 Sekunden', 'cycle', view.cycle)}</div>`
 }
-export function questWindow(m: Project, selected: Entity | null) {
-  const buildings = m.objects.filter((o) => o.role)
-  const options = buildings
-    .map(
-      (o) =>
-        `<option value="${o.id}" ${selected === o ? 'selected' : ''}>${esc(o.label || names[o.kind][0] + ' · ' + o.id!.slice(-5))} – ${roles[o.role!]}</option>`,
-    )
-    .join('')
-  const body = (m.quests ?? [])
-    .map(
-      (
-        q,
-        i,
-      ) => `<div class="quest"><div class="line"><strong>${esc(q.name)}</strong>${btn('dropq-' + i, Trash2, 'Questlinie entfernen')}</div>
- ${q.steps
-   .map((id, k) => {
-     const o = buildings.find((b) => b.id === id)
-     return `<div class="line"><button class="focus" data-a="goto-${id}">${k + 1}. ${o ? esc(o.label || names[o.kind][0] + ' · ' + o.id!.slice(-5)) : 'Gelöscht'}</button>${k ? btn('upq-' + i + '-' + k, ChevronUp, 'Nach oben') : ''}${btn('rmq-' + i + '-' + k, X, 'Entfernen')}</div>`
-   })
-   .join('')}
- ${options ? `<div class="line"><select id="target-${i}">${options}</select>${btn('addq-' + i, Plus, 'Schritt hinzufügen')}</div>` : '<p>Platziere ein Gebäude, um Schritte zuzuweisen.</p>'}</div>`,
-    )
-    .join('')
-  dialog(
-    `<p>Lege eine Reihenfolge für die Schauplätze fest. Ein Klick auf einen Schritt zeigt das verknüpfte Gebäude.</p>
- <div class="line"><input class="entry" id="quest-name" maxlength="60" placeholder="Neue Questlinie">${btn('newq', Plus, 'Anlegen')}</div>${body}`,
-    'Questlinien',
-  )
+export function questWindow(m:Project,selected:Entity|null,active=0) {
+  const all=m.quests??[], q=all[active]
+  const buildings=m.objects.filter(o=>o.role&&o.id)
+  const name=(o:Item)=>o.label||names[o.kind][0]+' · '+o.id!.slice(-5)
+  const items = buildings.map(o=>'<option value="'+o.id+'" '+(o===selected?'selected':'')+'>'+esc(name(o))+' · '+roles[o.role!]+'</option>').join('')
+  const destinations=q?.steps.map(id=>buildings.find(b=>b.id===id))??[]
+  const missing=destinations.filter(o=>!o).length
+  let length=0
+  destinations.forEach((v,j)=>{const a=destinations[j-1];if(a&&v)length+=Math.hypot(v.x-a.x,v.z-a.z)*m.settings.size/1000})
+  const card=q?`
+    <div class="lb-qhead">
+      <input class="entry" data-qfield="name" aria-label="Titel" maxlength="60" value="${esc(q.name)}">
+      ${btn('copyq',Plus,'Questlinie duplizieren')}${btn('dropq-'+active,Trash2,'Questlinie löschen')}
+    </div>
+    <textarea data-qfield="description" rows="2" maxlength="500" placeholder="Auftrag und Hintergrund" aria-label="Beschreibung">${esc(q.description??'')}</textarea>
+    <div class="line"><small>${q.steps.length} Stationen · ${Math.round(length)} m Luftlinie</small>
+    ${textBtn('mapq',RouteIcon,'Karte','secondary')}</div>
+    ${missing?'<div class="lb-missing">'+missing+' Ziele fehlen. Einen Ort suchen und am betroffenen Schritt ersetzen.</div>':''}
+    <div class="lb-stops">${destinations.map((o,j)=>`<div class="lb-stop">
+      <div class="lb-qhead">
+        <b>${j+1}</b>
+        <button class="focus" ${o?'data-a="goto-'+o.id+'"':'disabled'}>${o?esc(name(o)):'Ort fehlt'}</button>
+        ${btn('setq-'+active+'-'+j,RotateCw,'Durch das gewählte Ziel ersetzen')}
+        ${j?btn('upq-'+active+'-'+j,ChevronUp,'Nach oben'):''}
+        ${j<q.steps.length-1?btn('downq-'+active+'-'+j,ChevronDown,'Nach unten'):''}
+        ${btn('rmq-'+active+'-'+j,X,'Entfernen')}
+      </div>
+      <input class="entry" data-qfield="note" data-index="${j}" value="${esc(q.notes?.[j]??'')}" maxlength="200" placeholder="Was soll hier passieren?" aria-label="Ziel ${j+1}">
+    </div>`).join('')||'<p>Ergänze das erste Ziel per Suche oder direkt auf der Karte.</p>'}</div>
+    <div class="lb-add">
+      <input id="quest-search" class="entry" type="search" placeholder="Ort, Rolle oder ID suchen" aria-label="Ort suchen">
+      <div class="lb-qhead"><select aria-label="Zielort" id="target-${active}">${items}</select>
+      ${btn('addq-'+active,Plus,'Ausgewählten Ort hinzufügen')}</div>
+      ${textBtn('pickq',MousePointer2,'Ort auf Karte wählen','secondary full')}
+    </div>`:'<div class="lb-empty">'+icon(RouteIcon,32)+'<h3>Erste Questlinie anlegen</h3><p>Benenne den Auftrag. Wähle anschließend Orte auf der Karte und gib jeder Station ein Ziel.</p></div>'
+  dialog(`<div class="lb-quests"><aside>
+    <div class="lb-qhead"><input class="entry" id="quest-name" maxlength="60" placeholder="Neue Questlinie">${btn('newq',Plus,'Anlegen')}</div>
+    ${all.map((v,i)=>'<button class="lb-tab '+(i===active?'on':'')+'" data-a="editq-'+i+'"><span>'+esc(v.name)+'</span><b>'+v.steps.length+'</b></button>').join('')}
+  </aside><section>${card}</section></div>`,'Questlinien')
+  const search=document.querySelector<HTMLInputElement>('#quest-search')
+  if(search)search.oninput=()=>{
+    const select=el<HTMLSelectElement>('#target-'+active)
+    const str=search.value.toLowerCase().trim()
+    select.innerHTML=items
+    for(const o of Array.from(select.options))if(!(o.text+' '+o.value).toLowerCase().includes(str))o.remove()
+    select.selectedIndex=select.options.length?0:-1
+  }
+  const add=el<HTMLInputElement>('#quest-name')
+  add.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();act('newq').click()}}
+  if(!q)add.focus()
 }
 export function connections(junctions: import('./network').Junction[], r: Route) {
   const types = {
