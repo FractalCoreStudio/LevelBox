@@ -1,0 +1,170 @@
+# Level Box 0.7
+
+Ein eigenständiger Karteneditor für frühe Level-Blockouts. Öffne **LevelBox.html** per Doppelklick in einem aktuellen Browser mit WebGL 2. Die Datei enthält die Anwendung, die Schrift und die Vorschaubilder. Es ist kein Konto erforderlich.
+
+## Einstieg
+
+1. **Startfläche wählen.** Öffne oben links das Menü neben dem Kartennamen und wähle „Leere Karte“. Alternativ wähle rechts Küste, Tal oder Berge. Schalte „Straßen & Gebäude“ aus, wenn du nur Gelände erzeugen willst. „Neu generieren“ ersetzt den Entwurf und lässt sich rückgängig machen. Bleiben alle Parameter unverändert, verwendet der Generator einen neuen Seed.
+2. **Formen.** Hebe mit dem Gelände-Werkzeug Hügel an, senke Flächen ab oder ebne sie auf die Höhe des ersten Pinselpunkts. Seen und Flüsse schneiden das Gelände bis unter den gemeinsamen Wasserspiegel. Verwende den Waldpinsel für Baumgruppen.
+3. **Erschließen.** Wähle Straße oder Gleise. Ziehe direkt oder setze Punkte und bestätige mit Enter, Doppelklick oder „Linie abschließen“. Esc bricht ab. Die Option „Bebauung“ platziert beim Abschließen einer Straße auf geeigneten Grundstücken Häuser oder Läden. Brücken entstehen bei niedrigen Ufer- und Wasserabschnitten. Beim Tunnel setzt du nur die beiden Portale.
+4. **Platzieren.** Klicke für einzelne Gebäude, Bäume, Plätze und Haltestellen. Zeichne Stege vom Land ins Wasser. Mit V wechselst du zur Auswahl. Klicke ein Objekt an, ändere seine Maße, ziehe es oder entferne es mit Entf. R dreht platzierbare Objekte um 45 Grad.
+5. **Prüfen.** Ziehen mit der rechten Maustaste dreht die 3D-Ansicht. Wenn du außerhalb der Karte auf dem freien Raster zu ziehen beginnst, verschiebst du die Kamera mit jedem Werkzeug. Begonnene Linien bleiben erhalten. Auf der Karte funktioniert das auch mit der mittleren Maustaste oder Leertaste und Ziehen. Das Mausrad zoomt. 0 passt die Karte ein. Die 2D-Ansicht hilft beim präzisen Zeichnen. Der Magnet richtet Punkte an einem Raster und nahe gelegenen Strecken aus. Auf kleinen Bildschirmen öffnen die Regler oben rechts die Werkzeugoptionen. Ein Tipp auf die Karte schließt sie.
+6. **Sichern.** Die letzte bearbeitete Karte wird lokal im Browser abgelegt. Jeder neue Entwurf belegt denselben Speicherplatz. Für getrennte Projekte verwende **Strg+S** oder **Exportieren → Projektdatei**. Die JSON-Datei öffnest du über das Kartenmenü. Die Rückgängig-Historie gilt für die aktuelle Sitzung. Beim Öffnen als lokale Datei kann der Browser die Speicherung einschränken.
+
+## Straßen und Gleise
+
+- Neue Straßen erhalten beidseitige Gehwege. Unter **Seitenwege** wählst du mit einem Klick **Ohne**, **Gehwege** oder **Rad + Fuß** für beide Seiten. Links und rechts lassen sich auch getrennt einstellen, ebenso an Gleisen. Beim kombinierten Profil liegt der Gehweg auf der Häuserseite. Fußgänger nutzen den Gehweg und markierte Querungen. Radstreifen haben keine eigene Verkehrssimulation.
+- Wähle eine Straße mit **V**. Unter **An Straße platzieren** wählst du **Ausfahrt** und ziehst von der Straße nach außen. Für einen **Konbini**, eine **Tankstelle** oder einen **Parkplatz** klickst oder ziehst du an die gewünschte Seite der Straße. Wähle das reguläre Gebäudewerkzeug für freie Platzierung.
+- Ebenerdige Kreuzungen mit Gleisen erhalten automatisch einen Bahnübergang mit Andreaskreuzen. Die Höhensteuerung trennt Überführungen von Kreuzungen. Die Schilder sind statisch.
+- Straßen und Gleise bekommen geglättete Höhenprofile mit Geländeabtrag und Aufschüttung. Beim Löschen berechnet der Editor die Oberfläche neu. Die Szenenexporte enthalten die angepasste Geometrie, R16 bleibt das ursprüngliche Höhenfeld. Bei extrem engen Winkeln, Gefällen und dicht aufeinanderfolgenden Knoten solltest du die Übergänge und Hauseingänge im Begehmodus prüfen.
+
+## Tunnel durch einen Berg
+
+1. Öffne **S → Tunnel**. Klicke am Fuß des Berges auf festes Land für Portal A. Auf der anderen Seite setzt du mit dem zweiten Klick Portal B. Alternativ ziehst du einmal von A nach B. Der Editor erzeugt eine gerade Röhre mit gleichmäßiger Steigung. Dreh die Ansicht mit der rechten Maustaste oder wechsle zwischendurch in 2D, um die Rückseite zu erreichen.
+2. **X** schaltet die Röntgenansicht ein und aus. Beim Start des Werkzeugs ist sie aktiv. Die türkise Linie zeigt die Achse des Tunnels durch den Berg. Mit **V** kannst du sie auch unter dem Gelände anklicken. Ziehe A oder B zum Versetzen. Der Längsschnitt zeigt die Steigung und die maximale Höhe des Geländes über dem Scheitel der Röhre. Bei fehlender Überdeckung erscheint ein Hinweis.
+3. **Ab A gehen** und **Ab B gehen** versetzen dich an den jeweiligen Eingang. Bewege dich mit WASD und kehre mit Esc zum Bearbeiten zurück.
+
+Der Editor schneidet die Durchbrüche in die 3D-Geometrie. GLB und die Szenendateien für Unreal und Godot enthalten diese Flächen. Das R16-Höhenfeld enthält nur die Oberfläche des Berges. Die Verkehrsvorschau behandelt die Röhre als eigenes Bauwerk ohne automatische Verkehrsverbindung zu anderen Straßen. Ältere Projekte mit zusätzlichen Tunnelpunkten behalten ihre Linienführung.
+
+## Inselgenerator
+
+1. Drücke **I** oder wähle das Palmensymbol. Zeichne frei auf der Karte und lasse die Maustaste los. Alternativ setze einzelne Eckpunkte und schließe die Fläche mit Enter oder einem Klick auf den Startpunkt. Für **Ellipse** und **Rechteck** ziehst du eine Fläche auf oder klickst zwei gegenüberliegende Ecken an.
+2. Die gestrichelte Kontur zeigt deine Vorgabe. Bei **0 % Küstenvariation** folgt die Küste der Kontur im Rahmen der Geländeauflösung. Höhere Werte runden Ecken ab und erzeugen Buchten und Vorsprünge. Probiere den Würfel oder gib einen **Insel-Seed** ein. Der Seed der gesamten Karte bleibt gleich. Die Vorschau berechnet jede Variante aus dem Zustand vor der Bearbeitung. Du kannst Höhe, Strandbreite und Walddichte separat ändern.
+3. **Insel übernehmen** oder Enter bestätigt die Vorschau. Esc oder ein Werkzeugwechsel verwirft sie. Strg+Z macht eine übernommene Insel rückgängig. **Letzte Kontur laden** verwendet den zuletzt gespeicherten Umriss und die Einstellungen auf dem aktuellen Gelände. Weitere Inseln bleiben als Teil des Geländes erhalten.
+
+Am besten funktioniert der Generator in freiem Wasser. Auf Land legt er zusätzlich einen Wasserstreifen um die Fläche an. Das verändert auch Gelände und Vegetation unmittelbar außerhalb der Kontur. Gebäude und bestehende Strecken haben Vorrang. In ihrer Nähe können Landverbindungen bleiben. Flüsse werden anschließend wieder in das Gelände eingeschnitten.
+
+## Eingänge und Bewohner
+
+1. **Zugang prüfen.** Wähle mit **V** ein Gebäude. Die Zeile im Inspektor zeigt den angeschlossenen Weg und die Länge des Zugangs. Das Augensymbol führt an die Tür. Unter **Eingang & Zugang** kannst du die Fassade festlegen und die Tür seitlich verschieben. Ist die Mitte versperrt, probiert die Automatik versetzte Positionen. Mit **Türposition automatisch** löst du eine manuell fixierte Position. Bei Anlagen wie Haltestellen oder Parkplätzen liegt der Zugang am Rand des Grundstücks.
+2. **Wege verbinden.** Die Automatik sucht von der Tür aus bis zu 26 Karteneinheiten nach einem freien Anschluss an einen Bürgersteig, Fußweg oder Steg. Sie prüft unter anderem die Richtung, die Steigung, Gewässer, Gebäude, Straßen und Gleise. Fehlt der Anschluss, wähle **Gehweg ab Eingang**, zeichne bis zum nächsten Fußweg und bestätige mit Enter. Neu generierte Städte haben beidseitige Bürgersteige. Für ältere Karten ohne Gehwege bietet **N → Gehwege ergänzen** diese Möglichkeit zum Nachrüsten.
+3. **NPCs einrichten.** Drücke **N** und wähle **NPC anlegen** oder **+5** für bis zu fünf freie Wohnhäuser. Die Automatik bevorzugt angeschlossene Häuser und sucht ein erreichbares Tagesziel im selben Wegenetz. Du kannst Zuhause und Ziel auch in der Liste oder auf der Karte auswählen. Lege Namen, Aufbruch und Rückkehr fest. Unter **Profil & Engine** findest du Rolle, Körpergröße, Tempo und Blueprint-Schlüssel. Bis zu 128 Profile bleiben im Projekt gespeichert. Entfernst du ein zugeordnetes Haus, bleibt das Profil zum Neuzuweisen erhalten.
+4. **Route testen.** Das Kartensymbol passt den Fußweg ins Bild ein. **Simulation** lässt die Figuren je nach Vorschauzeit zum Tagesziel oder zurück nach Hause gehen. Das Tempo lässt sich für die Vorschau erhöhen. Gleiche Uhrzeiten bedeuten zuhause bleiben. Bei fehlenden Verbindungen weist der Inspektor auf das Problem hin. **Zugang prüfen** öffnet das Gebäude. Prüfe bei getrennten Wegen auch die Zebrastreifen an Kreuzungen.
+5. **Maßstab vergleichen.** Unter **N → Referenz** platzierst du eine Figur zwischen 120 und 225 cm. Du kannst ein eigenes GLB mit eingebetteten Ressourcen bis zu 64 MB lokal laden. Position, Drehung und Größe werden gespeichert. Die GLB-Datei bleibt in der Sitzung und wird weder ins Projekt noch in Engine-Pakete eingebettet. Deinen MetaHuman verknüpfst du in Unreal über einen Character-Blueprint.
+
+Für die Vorschau verwendet der Editor A* auf einem Raster mit zwei Karteneinheiten Zellabstand. Die Navigation führt vom Vorplatz über den Zugang auf Gehwege, Treppen, Stege und markierte Straßenquerungen. Schmale Lücken, übereinanderliegende Wege und steile Übergänge können im Raster abweichen. Die Vorschau simuliert keine Innenräume, Ampelphasen oder gegenseitige Kollisionsvermeidung. Unreal und Godot erhalten Türpunkte, Profil- und Zielinformationen sowie die Vorschaupfade. Für das Laufzeitverhalten richtest du die Navigation der Engine ein. Details stehen in den jeweiligen README-Dateien.
+
+## Modelle und Detailansichten
+
+Die Standardfigur trägt eine Jacke, einen Rucksack und Schuhe. Die Größe ist von der Sohle bis zum Scheitel bemessen. In **N → Referenz → Nahansicht** erscheint neben ihr ein Maßstab. Die NPCs teilen sich Geometrien für Körper, Arme und Beine. Der Editor animiert die Gelenke und setzt je nach Figur eine andere Jackenfarbe ein.
+
+In der Ansicht **Natur** haben die Gebäude Fenster mit Glas und Rahmen, Vordächer und je nach Baustil Balkone, Dachaufbauten oder Solarmodule. Im Inspektor kannst du unter **Fassadendetails** die Fenster und Balkone ausblenden. Der Eingang bleibt sichtbar. **Whitebox** hilft beim Prüfen der Volumen. Die Schattenauflösung passt sich bei Nahansichten an den Bildausschnitt an.
+
+Für eine statische Kopie der detaillierten Häuser, Wege und Baumformen wähle **3D-Modell (.glb)**. Die Beleuchtung, das Oberflächenrauschen, die Vorschaufiguren und deren Animationen sind auf die Vorschau beschränkt. Die nativen Engine-Dateien übertragen Häuser und Bäume als Platzhalter mit Sockets für eigene Assets. Für die Spielfiguren ordnest du in der Engine eigene Character-Blueprints oder Szenen zu.
+
+## Vorschau und Begehung
+
+Oben neben **2D** und **3D** findest du das Personensymbol und die Ansichtsauswahl. Auf schmalen Bildschirmen zeigt das Palettensymbol auch die Uhr an.
+
+- **Natur** zeigt geglättetes Gelände, Ufer, Wasser, Fassaden und Vegetation. **Whitebox** reduziert die Szene auf schattierte Volumen. **Topografie** legt Höhenlinien im Abstand von 10 m auf das Gelände. Die PNG-Ausgabe verwendet den gewählten Look. Projekt und Engine-Daten bleiben unverändert.
+- **Verkehr** zeigt eine Schätzung des Engpassrisikos. Die Farben von Türkis bis Rot berücksichtigen Spurzahl, Tempo, geplante Straßenbebauung und Nähe zu Anschlüssen. Diese Ansicht enthält keine gemessenen Fahrzeugdichten.
+- Über **Tageszeit** lassen sich einzelne Uhrzeiten, vier Lichtstimmungen und ein laufender Tag-Nacht-Wechsel einstellen. Der Zyklus dauert bei flüssiger Darstellung eine Minute. Tageszeit und Kameraposition sind Vorschauoptionen.
+- Zum **Begehen** klicke auf das Personensymbol oder drücke Tab bei aktivem Kartenbereich. Klicke dann auf eine freie Stelle am Boden oder auf einer Straße. Mit WASD gehst du, Shift beschleunigt, Ziehen mit der Maus oder die Pfeiltasten ändern die Blickrichtung. Esc bringt dich zur bisherigen Kamera zurück. Die Augenhöhe beträgt 1,70 m. Die Vorschau prüft Gelände, Straßen, Stege, Wege und einfache Gebäudegrundrisse. Sie simuliert keine Innenräume oder vollständige Spielphysik.
+
+## Gelände, Vegetation und Flüsse
+
+- Unter **G** findest du sechs Pinsel. **Anheben** und **Absenken** versetzen den Boden. **Ebnen** übernimmt die Höhe am Anfang des Strichs oder eine feste Zielhöhe. Mit 25 % Stärke schließt ein einzelner Klick im Zentrum ein Viertel der Höhendifferenz. **Glätten** mittelt die Höhen in der Umgebung. **Aufrauen** zeichnet kleine Bodenwellen. **Terrassen** formt Stufen in der gewählten Höhe.
+- **Pinselradius**, **Stärke** und **Weicher Rand** gelten pro Werkzeug. Bei 0 % Rand wirkt der Pinsel bis zum Rand mit voller Stärke, bei 100 % nimmt sie ab der Mitte ab. Auch der See und die drei Küstenpinsel haben eigene Regler. Der Browser speichert diese Vorlieben lokal.
+- Unter **F** legt **Max. Hangneigung** die Grenze für alle Bäume fest. Die Voreinstellung beträgt 32°. Der Editor prüft die Wurzelfläche und die Umgebung auf Gefälle, Wasser und Kartenränder. Er berücksichtigt die Grenze bei Erzeugung, Platzierung und Geländebearbeitung. Beim Öffnen älterer Projekte entfallen Bäume an ungeeigneten Standorten. Bewahre die Originaldatei auf. Das Absenken der Grenze im Editor lässt sich mit Strg+Z zurücknehmen.
+- Unter **W → Fluss** zeichnest du den Verlauf durch Ziehen oder mit einzelnen Klicks und Enter. Einen vorhandenen Fluss wählst du mit **V** auf dem Wasser oder über **W → Breite** auf der Karte oder in der Liste. Klicke einen weißen Punkt an und ziehe eine der türkisen Rauten zur Mitte oder nach außen. Der Wert am Griff gibt die volle Breite an. Die Ufer passen sich beim Loslassen an. Mit **+** setzt du zusätzliche Punkte. Blaue Griffe ändern die Biegung.
+- Generierte und frei gezogene Flüsse verwenden weniger Bézierpunkte. Einzeln geklickte Punkte bleiben erhalten. Bei einem vorhandenen Fluss kannst du **Punkte reduzieren** wählen. Prüfe danach Ufer und lokale Breiten. Strg+Z stellt die ursprüngliche Kurve wieder her.
+- Der Inspektor bietet eine genaue Breite für den aktiven Punkt, einen Knopf zur Übernahme für den gesamten Fluss, die Tiefe des Betts und die Breite des Uferhangs. Die Rasterauflösung begrenzt die Genauigkeit der Wasserlinie. Die Breite bezeichnet das Flussbett auf Höhe des Wasserspiegels. An einer Mündung oder im See kann das Wasser weiter reichen.
+- Beim Verschieben, Verschmälern oder Löschen eines Flusses erscheint das darunterliegende Gelände wieder. Die Flüsse neu generierter Küsten und Täler lassen sich ebenfalls bearbeiten. Für ältere Karten erscheint bei erkennbarer Übereinstimmung mit dem Seed unter **W → Breite** die Option **Generatorfluss übernehmen**. Sie nähert den Verlauf an, wodurch sich Ufer und Bauplätze ändern können. Alte handgemalte Gewässer bleiben Teil des Höhenfelds. Sie enthalten keine Kurvenpunkte.
+
+## Straßennetz und Bahn
+
+- **Trassen zeichnen** – Drücke **S** für Straßen mit einer bis acht Spuren. Eine einzelne Spur wird in beiden Richtungen genutzt. Ab drei Spuren bestimmt **Aufteilung**, wie viele der Zeichenrichtung folgen und wie viele zurückführen. Bei Linksverkehr wechseln die Seiten. Markierungen, Richtungspfeile und Fahrzeuge berücksichtigen die Verteilung. Unter **B** findest du Bahnstrecken mit einem bis vier Gleisen. Die Auswahl der Anzahl schlägt eine Gesamtbreite vor. Diese kannst du anschließend anpassen. Mit **V** wählst du eine bestehende Strecke zum Bearbeiten aus.
+- **Kurven bearbeiten** – Wähle mit V eine Straße oder ein Gleis. Ziehe einen weißen Punkt und lasse ihn an der neuen Position los. Der aktive Punkt wird grün. Die hellblauen Griffe an den gestrichelten Linien bestimmen die beiden Bézier-Tangenten unabhängig voneinander. Mit **+** fügst du einen Punkt ein. Über den Inspektor kannst du einen Punkt entfernen oder die Tangenten zurücksetzen. Beim Ziehen der Strecke neben den Griffen verschiebst du die gesamte Trasse. Das vollständige Modell wird beim Loslassen neu aufgebaut.
+- **Kreuzungen und Abzweige** – Zeichne zwei getrennte Strecken übereinander oder beginne eine zweite auf der ersten. Der Editor erkennt Kreuzungen, Gabelungen, Weichen und Bahnübergänge zwischen verschiedenen Strecken. Die Fahrbahnen erhalten an einem ebenerdigen Anschluss eine gemeinsame Höhe. Für bewusst getrennte Ebenen verwende eine Brücke oder zusätzliche Höhe. Die Verbindung entfällt, wenn der tatsächliche Abstand über 1,8 m liegt und eine Brücke oder eine entsprechende Anhebung vorliegt. Für einen gezielten Abzweig wähle „Ausfahrt ansetzen“ oder „Weiche ansetzen“ und klicke nahe der vorhandenen Strecke. Der Anfang rastet ein und übernimmt nach Möglichkeit deren Höhe. Der Inspektor zählt Anschlüsse. Die Vorschau kann an ihnen abbiegen. Ein Selbstschnitt innerhalb einer einzelnen Route wird nicht als Kreuzung gewertet.
+- **Hochbahn und Rampen** – Öffne „Höhe & Unterbau“. Die Start- und Endhöhe erhöhen die Strecke relativ zu ihrem normalen Verlauf. Wähle beispielsweise für eine Auffahrt 0 m und 8 m, für die anschließende Brücke zweimal 8 m. Für Brücken lässt sich der Pfeilerabstand ändern. Wo zwei Trassen einander in unterschiedlicher Höhe kreuzen, spart die obere Brücke automatisch einen Bereich für die untere Straße oder Bahn aus. Durchfahrtshöhe und enge Kurven solltest du im Zielprojekt prüfen. „Fundament“ erzeugt senkrechte Seiten bis zum Boden, „Böschung“ einen schrägen Damm.
+- **Schrägparken** – Öffne bei einer Straße „Parkbuchten“. Stelle die Seite in Zeichenrichtung und einen Winkel von 30°, 45°, 60° oder 90° ein. Die Markierungen lassen die erkannten Anschlussbereiche frei. Für einen Küstenstreifen kannst du beispielsweise landseitig einen Gehweg und wasserseitig 30°-Buchten wählen.
+- **Haltestellen und Bahnhöfe** – Wähle unter **B** die Haltestelle für eine Straße oder ein Gleis oder den Bahnhof für ein Gleis. Klicke neben die Strecke. Bei aktiver Ausrichtung richtet sich der Bahnsteig beim Einsetzen nach Richtung und Höhe der Strecke. Bei neu angebundenen Haltestellen und Bahnhöfen passt der Editor Position und Höhe nach einer Trassenänderung an. Freies Verschieben löst die Bindung.
+
+### Modulare Profile
+
+Unter **S → Straße → Land** findest du Deutschland, Japan, Großbritannien, USA und Frankreich. Die Profile sind frei anpassbare Entwurfswerte. Japan und Großbritannien starten mit Linksverkehr. Lege unter **Verkehr & Markierungen** Fahrseite, Tempo, Linien, Pfeile, Zebrastreifen und Laternen fest. Die Simulation nutzt Tempo, Fahrseite und die verbundenen Straßen. Verkehrsregeln wie Ampelphasen, Abstände und Vorfahrt sind weiterhin offen.
+
+Unter **Texturen & Profile** kannst du eigene JPG-, PNG- oder WebP-Dateien für Fahrbahn, Streifen, Zeichen, Zebrastreifen und straßenbegleitende Gehwege laden. Die längste Bildkante wird auf höchstens 768 Pixel verkleinert. Wähle für eine Gehwegtextur zusätzlich den Gehweg auf der gewünschten Seite. Pfeile und Zebrastreifen erscheinen an passenden Kreuzungsarmen. Verwende für Markierungen eine transparente Grafik. Speichere den Querschnitt und die Texturen über **Profile verwalten** als Projektvorlage. Klicke später auf den Vorlagennamen, um sie anzuwenden. Große Bilder können den lokalen Browserspeicher füllen. Sichere dann das gesamte Projekt mit Strg+S.
+
+### Ufer und Bauplätze
+
+Unter **W** kannst du mit „Abtragen“ Buchten einschneiden, mit „Land“ Küste hinzugewinnen und mit „Abflachen“ Übergänge verändern. Der Seepinsel schützt Straßen und Gleise samt Rändern. Der automatische Unterbau überbrückt tiefe Flussquerungen. Für eine durchgehende erhöhte Strecke wähle „Brücke“. Bei neuen Straßen und Gleisen kürzt der Editor ungeeignete Enden bis zum Land zurück oder verwirft eine ungültige Änderung. Stege dürfen ins Wasser führen.
+
+Automatisch erzeugte Gebäude folgen ihrer Straße anhand ihrer Position entlang der Trasse. Ein Konflikttest mit gedrehtem Grundriss berücksichtigt auch benachbarte Straßen und Gleise. Bei Konflikten sucht der Editor einen freien Bauplatz. Unbenannte, automatisch gesetzte Objekte ohne Questverweis können entfallen, wenn kein Platz frei ist. Bei geschützten Objekten wird die Änderung dann zurückgesetzt. Mit Strg+Z lässt sich der gesamte Bearbeitungsschritt rückgängig machen. Ältere Projekte besitzen keine eindeutigen Straßenbindungen. Level Box leitet sie bei der ersten Übernahme anhand der Lage ab. Bewahre die Originaldatei auf.
+
+## Architektur, Ausstattung und Questlinien
+
+Im Generator legst du unter **Region & Architektur** die Voreinstellungen für die nächste Karte fest. Für Häuser, Hochhäuser und Läden kannst du den Baustil, ein Flach- oder Giebeldach und Fassadendetails einzeln wählen. Die Stile Modern, Alpin, Japan, Mediterran und Backstein steuern Materialfarben, Dächer und Fassadenteile. Im Straßenwerkzeug bestimmt **Bebauung** die bei Fertigstellung erzeugten Grundstücke. Unter **P** stehen außerdem Laterne, Bank, Schild und Felsen zur Verfügung.
+
+Wähle ein Gebäude mit **V**, trage einen Namen ein und lege die Nutzung fest. Zur Auswahl stehen Kulisse, bewohnbares Gebäude, NPC-Gebäude, Geschäft, Questort und Infrastruktur. Bewohnbare und NPC-Gebäude stehen als Zuhause zur Verfügung. Kulissen sind als Tagesziel ausgeschlossen. Dialoge und Innenräume legst du in der Engine an.
+
+Öffne **Questlinien** im Kartenmenü, im Generator oder beim Gebäude. Lege über **+** eine Questlinie an. Wähle für jeden Schritt einen Ort und füge ihn über das zweite **+** hinzu. Über den Pfeil verschiebst du einen Schritt, mit dem Kreuz entfernst du ihn. Ein Klick auf einen Schritt springt zum Objekt. Objekt-IDs bleiben bei der Bearbeitung erhalten. Speichere Questlinien mit der Projektdatei. Eine neu generierte Karte ist ein neuer Entwurf.
+
+## Wege, Stufen und Grundstücke
+
+- **Straßenrand** – Drücke **S**, wähle „Straße“ und stelle links und rechts unabhängig voneinander „Gehweg“, „Radweg“, „Rad + Gehweg“ oder „Keine“ ein. Die Seiten beziehen sich auf die Zeichenrichtung. Bei der Kombination liegt der Radweg direkt an der Fahrbahn. Mit **V** kannst du eine vorhandene Straße auswählen und nachrüsten. Begleitwege gehören zur Straße, folgen ihrem Gefälle und bewegen sich mit ihr. Bei Änderungen der Breite folgen zugeordnete Gebäude ihrem Straßenrand, soweit Platz ist.
+- **Freie Wege** – Wähle unter **S** „Gehweg“ oder „Radweg“. Setze Punkte und bestätige mit Enter. Mit **V** kannst du nachträglich den Wegtyp und die Breite ändern. Die Ebene „Geh- & Radwege“ umfasst freie und straßenbegleitende Wege und wird beim GLB-Export separat ausgegeben.
+- **Stufen** – Ein eigenständiger Gehweg bekommt ab 15 % Steigung oder Gefälle automatisch Stufen. Die Grenze ist von 5 bis 50 % einstellbar. 15 % entsprechen 1,5 m Höhenunterschied auf 10 m horizontaler Strecke. Der Editor wertet kurze Teilstücke einzeln aus. Im Höhenprofil markiert Orange die Treppen. Die Einstellung „Stufenlos“ erhält eine durchgehende Oberfläche, auch wenn sie sehr steil ist. Radwege bleiben immer stufenlos.
+- **Manuelle Treppe** – Wähle bei einem Gehweg „Stufen → Treppe“. „Ende anheben“ fügt gleichmäßig über die Weglänge zusätzliche Höhe in Metern hinzu. Bei einer neu gezeichneten Treppe sind 3 m voreingestellt. Auf einem Hang kannst du den Wert auf 0 setzen, damit die Treppe dem Terrain folgt. Die Tritt- und Setzflächen sind Teil des 3D-Modells. Die Höhenkarte bleibt unverändert. Die Maße dienen dem Blockout. Ungewöhnlich steile Abschnitte und Übergänge sind in der Zielengine auf Begehbarkeit zu prüfen.
+- **Gebäude & Parken** – Unter **D** findest du Parkplatz, Tankstelle und Konbini. Aktiviere „An Straße ausrichten“ und bewege die Maus in die Nähe der gewünschten Straßenseite. Die Vorschau berücksichtigt vorhandene Begleitwege. Der Editor bindet das Grundstück beim Einrasten an die Straße. Für freie Platzierung schalte die Option ab. Die Stellflächen sind markiert, die Verkehrsvorschau hat keine Einparklogik.
+
+## Export
+
+- **Unreal Engine (.levelbox.ue.json)** enthält alle Ebenen, Flächen mit Vertex-Farben, Strecken, Knoten sowie Objekt- und Anschlussdaten für das Level-Box-Plugin. Die Koordinaten sind in Zentimetern mit Z nach oben angegeben. Gebäude und Bäume werden als austauschbare Platzhalter übertragen.
+- **Godot 4 (.levelbox.godot.json)** enthält das gemeinsame Engine-Datenmodell mit Bildern, UVs und Questorten. Der native [Godot-Importer](Godot/README.md) erzeugt Path3D, Marker3D, ArrayMesh und MultiMeshInstance3D. 
+- **3D-Modell (.glb)** enthält sichtbare Ebenen als getrennte, statische Dreiecksnetze. Eine glTF-Einheit entspricht einem Meter. Den Mittelpunkt bildet die Kartenmitte auf Meereshöhe. Farben liegen im Attribut COLOR_0. Geometrie kann am Rand leicht über die Terrainfläche hinausragen. Für reine Whiteboxes kannst du z. B. die Vegetation vor dem Export ausblenden.
+- **Projektdatei (.levelbox.json)** erhält alle Ebenen, den Seed, die Höhen und die editierbaren Objekte. Auch ausgeblendete Elemente bleiben erhalten. Über das Kartenmenü lassen sich ältere Mapform-Projektdateien öffnen. Beim nächsten Speichern entsteht eine Level-Box-Datei.
+- **Höhenkarte (.r16)** enthält nur die Geländeoberfläche für eine editierbare Unreal Landscape. Die Datei speichert 1009 × 1009 vorzeichenlose 16-Bit-Werte im Little-Endian-Format, zeilenweise von Nord nach Süd. Der Wert 32768 entspricht dem Wasserspiegel. Das Höhenraster wird linear auf das Zielformat interpoliert.
+- **Ansicht (.png)** speichert die aktuelle Kamera ohne Bedienoberfläche und Arbeitsraster.
+
+### Unreal Engine
+
+Für **Blueprints und PCG** enthält der Ordner [Unreal](Unreal/README.md) ein Quellcode-Plugin für UE 5.5 mit Anleitung. Nach dem Kompilieren erzeugt das Editor-Skript `SetupLevelBox.py` einen anpassbaren Actor-Blueprint, einen PCG-Graphen und ein Material im Projekt. Wähle am Actor die exportierte Unreal-Datei und klicke auf **Import Level Box**. In **Rules** kannst du pro Slot eigene statische Meshes aus dem Content Browser und mehrere Varianten eintragen. Platziere bei Bedarf einen Socket namens `LB_Base` auf dem jeweiligen Mesh. Nutze **Rebuild Instances**, um deine Änderungen anzuwenden.
+
+Der PCG-Graph platziert Objekte anhand der Sockets. Ohne Graph oder für deaktivierte PCG-Regeln fasst der Actor Instanzen nach Mesh in HISM-Komponenten zusammen. Straßen- und Gleisflächen werden zusätzlich zu ihren Splines als feste Geometrie importiert. Für Änderungen an den Flächen bearbeite das Projekt in Level Box und exportiere es erneut. Das Plugin ist für UE 5.5 vorbereitet, die Kompilierung und Ausführung in Unreal sind noch ungeprüft.
+
+Für ein statisches Modell öffne die GLB-Datei mit dem glTF-/Interchange-Import deiner Engine-Version. Falls die Flächen weiß erscheinen, verbinde im Material den RGB-Ausgang von Vertex Color mit Base Color. Für editierbares Gelände wähle im Landscape-Modus den Import aus einer Datei und gib die R16-Datei an. Verwende 1009 × 1009 Punkte, zum Beispiel 16 × 16 Komponenten mit je einem Abschnitt von 63 × 63 Quads. Setze Landscape Z auf Meereshöhe. Die Skalierung hängt von der gewählten Karte ab.
+
+| Seitenlänge | Skalierung X und Y | Skalierung Z |
+| --- | ---: | ---: |
+| 500 m | 49,60317 | 100 |
+| 1 km | 99,20635 | 200 |
+| 2 km | 198,41270 | 400 |
+| 4 km | 396,82540 | 800 |
+
+Wenn du das Gelände per R16 aufbaust, blende die Geländeebene vor dem zusätzlichen GLB-Export aus. Prüfe bei der Kombination die Ausrichtung der Achsen, den Mittelpunkt und die Skalierung. Die Importvoreinstellungen unterscheiden sich je nach Engine-Version.
+
+### Godot und Unity
+
+Für die native Variante kopiere **Godot/addons/level_box** in den Ordner **addons** deines Projekts. Erstelle einen **LevelBox3D**-Node, wähle die Datei unter **Source File** und klicke **Importieren**. Für weitere Optionen siehe die [Godot-Anleitung](Godot/README.md).
+
+Für eine statische Szene in Godot 4 lege die GLB-Datei im Projektordner ab und ziehe die importierte Szene in eine 3D-Szene. In Unity verwende einen glTF-Importer mit Unterstützung für Vertex-Farben wie glTFast. Für begehbare Prototypen ergänze in der Zielengine Kollisionen und Navigation. Fahrzeuge, Tageslauf und Spiellogik werden nicht mitexportiert.
+
+## Datenmodell und Entwicklung
+
+`levelbox-1` verwendet ein festes Koordinatensystem von −500 bis +500 in X und Z. Y ist die Höhe. Einheitsfaktor in Metern ist `settings.size / 1000`. Dieser Faktor skaliert das gesamte Modell einschließlich Straßen und Objekten. `heights` enthält 181 × 181 Höhenwerte in Zeilen von −Z nach +Z und innerhalb jeder Zeile von −X nach +X. `routes` enthält die Stützpunkte und Breiten der Strecken, `objects` die einzelnen Gebäude und Bäume. Winkel sind im Bogenmaß von +X in Richtung +Z angegeben. Seen sind Änderungen des Höhenfeldes. Sobald die Karte einen editierbaren Fluss enthält, speichert `ground` das Höhenfeld vor dem Flusseinschnitt. Seine Mittellinie und Breiten stehen als Route vom Typ `river` in `knots` und den daraus abgeleiteten `points`. `heights` enthält immer das fertige Gelände für die Anzeige und den Export.
+
+Für die Entwicklung aus dem Quellcode mit Node.js 22.12+ oder 24 und npm arbeite im entpackten Ordner.
+
+```sh
+npm ci
+npm run dev
+```
+
+Der lokale Server läuft auf Port 3000. `npm run build` prüft TypeScript und erstellt die Browser-Version im Ordner `dist`. `npm run portable` erzeugt die eigenständige HTML-Datei. `npm test` verwendet einen laufenden Server und Chromium unter `/usr/bin/chromium`. Die Umgebungsvariablen `URL` und `CHROMIUM` wählen andere Pfade. `tests/import.gd` prüft in Godot den GLB-Export der 1-km-Startfläche.
+
+Weitere Browsertests laufen mit einem gestarteten Server über `npm run test:roads`, `npm run test:paths`, `npm run test:network`, `npm run test:studio`, `npm run test:landscape`, `npm run test:landforms` und `npm run test:people`. Für Stufen, Streckenknoten, Instanzierung und das Unreal-Datenformat gibt es auch Tests ohne Browser.
+
+```sh
+npm run test:model
+npm run test:network-model
+npm run test:grade-model
+npm run test:studio-model
+npm run test:landscape-model
+npm run test:landforms-model
+npm run test:people-model
+godot --headless --path Godot --script "$PWD/tests/native.gd" -- "$PWD/test-results/river.json" --river
+godot --headless --path Godot --script "$PWD/tests/native.gd" -- "$PWD/test-results/fixtures.json" --texture
+```
+
+Die wesentlichen Module sind `src/model.ts` für Erzeugung und Höhenfeld, `src/island.ts` für die Inseln, `src/tunnels.ts` für die Durchbrüche, `src/survey.ts` für die Tunnelachsen und Inselkonturen, `src/rivers.ts` für Flussbett und Ufer, `src/lanes.ts` für Spurverteilung, `src/paths.ts` für Höhenprofile und Treppen, `src/network.ts` für Strecken und Knoten, `src/geometry.ts` für die Geometrie, `src/access.ts` für Eingänge und Fußweganschlüsse, `src/people.ts` für die Wegsuche, `src/figure.ts` und `src/crowd.ts` für die Figuren und ihre Bewegung, `src/view.ts` für Darstellung und Vorschau sowie `src/files.ts`, `src/unreal.ts` und `src/heightmap.ts` für den Austausch mit Engines. Der Editor zeigt Bäume mit bis zu acht gemeinsam genutzten Baumgeometrien als Instanzen an. Beim GLB-Export werden sie für den statischen Import in einer Ebene zusammengefasst. Die Lizenzen von Three.js, Lucide und Inter sind in der portablen HTML-Datei enthalten.

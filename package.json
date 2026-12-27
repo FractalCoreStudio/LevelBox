@@ -1,0 +1,39 @@
+{
+  "name": "levelbox",
+  "version": "0.7.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 3000 --strictPort",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 3000 --strictPort",
+    "test": "node tests/editor.mjs",
+    "test:roads": "node tests/roads.mjs",
+    "test:grade-model": "esbuild tests/grade-model.ts --bundle --platform=node --format=esm --outfile=test-results/grade.mjs && node test-results/grade.mjs",
+    "test:landforms": "node tests/landforms.mjs",
+    "test:landforms-model": "esbuild tests/landforms-model.ts --bundle --platform=node --format=esm --outfile=test-results/landforms-model.mjs && node test-results/landforms-model.mjs",
+    "test:people": "node tests/people.mjs",
+    "test:people-model": "esbuild tests/people-model.ts --bundle --platform=node --format=esm --outfile=test-results/people.mjs && node test-results/people.mjs",
+    "test:landscape": "node tests/landscape.mjs",
+    "test:landscape-model": "esbuild tests/landscape-model.ts --bundle --platform=node --format=esm --outfile=test-results/landscape-model.mjs && node test-results/landscape-model.mjs",
+    "portable": "node scripts/portable.mjs",
+    "test:paths": "node tests/paths.mjs",
+    "test:studio": "node tests/studio.mjs",
+    "test:studio-model": "esbuild tests/studio-model.ts --bundle --platform=node --format=esm --outfile=test-results/studio-model.mjs && node test-results/studio-model.mjs",
+    "test:network": "node tests/network.mjs",
+    "test:network-model": "esbuild tests/network-model.ts --bundle --platform=node --format=esm --outfile=test-results/network.mjs && node test-results/network.mjs",
+    "test:model": "esbuild tests/path-model.ts --bundle --platform=node --format=esm --outfile=test-results/path-model.mjs && node test-results/path-model.mjs"
+  },
+  "dependencies": {
+    "three": "^0.180.0",
+    "lucide": "^0.544.0",
+    "@fontsource-variable/inter": "^5.2.6"
+  },
+  "devDependencies": {
+    "@types/three": "^0.180.0",
+    "typescript": "^5.9.2",
+    "vite": "^7.1.7",
+    "playwright-core": "^1.55.1",
+    "gltf-validator": "^2.0.0-dev.3.10"
+  }
+}

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Level Box – Level Whiteboxing</title>
+  <link rel="icon" href="/mark.svg">
+</head>
+<body>
+  <header></header>
+  <main>
+    <canvas id="scene" aria-label="Interaktive Karte"></canvas>
+    <nav id="tools" class="surface" aria-label="Werkzeuge"></nav>
+    <aside id="inspector"></aside>
+    <div id="viewbar" class="surface"></div>
+    <div id="compass"></div>
+    <div id="notice" role="status"></div>
+    <div id="popup" class="surface" hidden></div>
+    <div id="tip" role="tooltip" hidden></div>
+  </main>
+  <dialog></dialog>
+  <input id="file" type="file" accept=".json,.levelbox,.mapform" hidden>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

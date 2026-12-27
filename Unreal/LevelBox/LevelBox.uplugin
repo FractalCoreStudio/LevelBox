@@ -1,0 +1,7 @@
+{
+ "FileVersion":3, "Version":6, "VersionName":"0.6.0", "FriendlyName":"Level Box",
+ "Description":"Import Level Box surfaces, splines and sockets for Blueprint and PCG.",
+ "Category":"Level Design", "CanContainContent":true, "IsBetaVersion":true,
+ "Modules":[{"Name":"LevelBox","Type":"Runtime","LoadingPhase":"Default"}],
+ "Plugins":[{"Name":"PCG","Enabled":true},{"Name":"ProceduralMeshComponent","Enabled":true}]
+}

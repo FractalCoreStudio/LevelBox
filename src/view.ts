@@ -1,0 +1,761 @@
+import { Survey } from './survey'
+import { boreFloor } from './tunnels'
+import { pickRiver, bankNormal } from './rivers'
+import { Crowd } from './crowd'
+import { Driver } from './flow'
+import { styleWorld, type Look } from './display'
+import { roadProfile } from './network'
+import { knots, routeType, cubic, lever, footprint, isBuilding } from './planning'
+import { pathProfile } from './paths'
+import * as T from 'three'
+import { build, roofProfile, sharedTreeGeometry, type Layer, type Track } from './geometry'
+import { type Project, type Entity, type Point, clamp, height, lerp, dist } from './model'
+
+export type Grip = {
+  i: number
+  kind: 'anchor' | 'incoming' | 'outgoing' | 'plus' | 'width'
+  normal?: Point
+  width?: number
+  p: Point
+  x: number
+  y: number
+}
+function free(group: T.Object3D) {
+  group.traverse((o) => {
+    if (o instanceof T.Mesh || o instanceof T.Line) {
+      if (o instanceof T.InstancedMesh) {
+        o.dispose()
+        if (sharedTreeGeometry(o)) return
+      }
+      o.geometry.dispose()
+      o.material.dispose()
+    }
+  })
+  group.clear()
+}
+const PI = Math.PI
+export class View {
+  crowd: Crowd
+  scene = new T.Scene()
+  camera = new T.OrthographicCamera(-1, 1, 1, -1, 1, 8000)
+  renderer: T.WebGLRenderer
+  grid = new T.GridHelper(18000, 360, 0x646e79, 0x646e79)
+  world: ReturnType<typeof build>
+  guides = document.createElement('canvas')
+  cars = new T.Group()
+  hidden = new Set<Layer>()
+  azimuth = 0.5
+  tilt = 0.67
+  zoom = 1
+  focus = new T.Vector3()
+  plan = false
+  running = false
+  ray = new T.Raycaster()
+  scale = 1
+  updateHUD = () => {}
+  private lamp = new T.DirectionalLight(0xfff3dc, 2.21)
+  private pending = false
+  private animated: { car: T.Group; driver: Driver }[] = []
+  survey = new Survey()
+  grips: Grip[] = []
+  active = 0
+  sky = new T.HemisphereLight(0xe4f0ff, 0xded3ce, 1.92)
+  eye = new T.PerspectiveCamera(69, 1, 0.05, 2800)
+  walking = false
+  aim = 0
+  pitch = 0
+  held = new Set<string>()
+  look: Look = 'land'
+  hour = 14
+  night = { value: 0 }
+  cycle = false
+  clock = 0
+  lastShadow = -10
+  onTime = () => {}
+  // Keep the sun direction fixed while fitting the shadow texels to the
+  // inspected neighbourhood. Snap changes so panning doesn't shimmer.
+  private fitShadows() {
+    const shadow = this.lamp.shadow,
+      camera = shadow.camera
+    const radius = this.walking
+      ? 140
+      : this.zoom < 4
+        ? 790
+        : this.zoom < 10
+          ? 490
+          : this.zoom < 23
+            ? 228
+            : this.zoom < 60
+              ? 108
+              : 48
+    const target = this.lamp.target.position
+    const p = this.walking ? this.eye.position : this.focus
+    const x = radius === 790 ? 0 : p.x,
+      z = radius === 790 ? 0 : p.z
+    const y = radius === 790 ? 0 : Math.max(p.y, height(this.project, x, z))
+    if (camera.right === radius && Math.hypot(target.x - x, target.z - z, target.y - y) < radius * 0.2)
+      return
+    this.lamp.position.sub(target)
+    target.set(x, y, z)
+    this.lamp.position.add(target)
+    Object.assign(camera, { left: -radius, right: radius, top: radius, bottom: -radius })
+    camera.updateProjectionMatrix()
+    shadow.normalBias = radius * 0.0009
+    shadow.bias = -radius * 0.00000062
+    this.renderer.shadowMap.needsUpdate = true
+  }
+  style(look = this.look) {
+    this.look = look
+    styleWorld(this.project, this.world, look, () => this.draw(), this.night)
+    this.draw()
+  }
+  light(hour: number) {
+    this.hour = hour
+    const a = ((hour - 6) * Math.PI) / 12,
+      sun = Math.sin(a),
+      day = clamp(sun * 2.7 + 0.23)
+    this.night.value = 1 - day
+    this.sky.intensity = 0.52 + day * 0.93
+    this.sky.color.setHex(0x7796d6).lerp(new T.Color(0xd3e5ff), day)
+    this.sky.groundColor.setHex(0x606f91).lerp(new T.Color(0xded3ce), day)
+    this.lamp.intensity = 0.38 + day * 2.45
+    this.lamp.color.setHex(sun < -0.12 ? 0x9ebdff : 0xff9f64).lerp(new T.Color(0xfff5e1), clamp(sun * 1.6))
+    this.lamp.position
+      .set(1050 * Math.cos(a), Math.max(240, 990 * Math.abs(sun)), 390)
+      .add(this.lamp.target.position)
+    if (!this.cycle || Math.abs(this.lastShadow - hour) > 0.25) {
+      this.renderer.shadowMap.needsUpdate = true
+      this.lastShadow = hour
+    }
+    if (this.walking) {
+      const bg = new T.Color(0x15233b).lerp(new T.Color(0xc0d9e8), day)
+      this.scene.background = bg
+      this.scene.fog = new T.FogExp2(bg, 0.00145)
+    }
+    this.onTime()
+    this.draw()
+  }
+  // In an orthographic close-up a neighbouring facade can hide the entire
+  // subject. Check the line of sight from the subject before moving the camera.
+  clearSight() {
+    const buildings = this.world.root.children.filter((o) => o.visible && o.name === 'buildings')
+    const ray = new T.Raycaster()
+    const origin = this.focus.clone()
+    origin.y -= (0.4 * 1000) / this.project.settings.size
+    for (const tilt of [this.tilt, 0.62, 0.9, 1.15]) {
+      for (const i of [0, 1, -1, 2, -2, 3, -3, 4]) {
+        const yaw = this.azimuth + (i * PI) / 4
+        const dir = new T.Vector3(
+          Math.sin(yaw) * Math.cos(tilt),
+          Math.sin(tilt),
+          Math.cos(yaw) * Math.cos(tilt),
+        )
+        ray.set(origin.clone().addScaledVector(dir, 2600), dir.negate())
+        ray.far = 2599.98
+        if (!ray.intersectObjects(buildings, false).length) {
+          this.azimuth = yaw
+          this.tilt = tilt
+          return
+        }
+      }
+    }
+  }
+  groundAt(x: number, z: number, from = 2000) {
+    // Downward cast against walkable surfaces only. Avoid teleporting to a deck overhead.
+    const ray = new T.Raycaster(new T.Vector3(x, from, z), new T.Vector3(0, -1, 0))
+    const hits = ray.intersectObjects(
+      this.world.root.children.filter((o) => o.visible && ['road', 'paths', 'rail'].includes(o.name)),
+      false,
+    )
+    return Math.max(height(this.world.graded, x, z), hits[0]?.point.y ?? -100)
+  }
+  walk(p?: Point, alt?: number) {
+    this.walking = !!p
+    this.held.clear()
+    if (p) {
+      this.aim = this.plan ? 0 : this.azimuth
+      this.pitch = -0.1
+      this.eye.position.set(p.x, (alt ?? this.groundAt(p.x, p.z)) + 1700 / this.project.settings.size, p.z)
+      this.eye.aspect = this.canvas.clientWidth / this.canvas.clientHeight
+      this.eye.updateProjectionMatrix()
+      this.light(this.hour)
+    } else {
+      this.scene.background = null
+      this.scene.fog = null
+    }
+    document.body.classList.toggle('walking', !!p)
+    this.grid.visible = !p && !!document.querySelector('[data-a="grid"].on')
+    this.draw()
+  }
+  stride(dt: number) {
+    const held = (s: string) => Number(this.held.has(s)),
+      forward = held('w') - held('s'),
+      side = held('d') - held('a')
+    this.aim += (held('arrowleft') - held('arrowright')) * dt * 1.7
+    this.pitch = clamp(this.pitch + (held('arrowup') - held('arrowdown')) * dt, -1.47, 1.47)
+    this.eye.rotation.set(this.pitch, this.aim, 0, 'YXZ')
+    if (!forward && !side) return
+    const a = this.aim,
+      unit = 1000 / this.project.settings.size,
+      step = (dt * unit * (held('shift') ? 7 : 2.6)) / Math.hypot(forward, side)
+    const p = this.eye.position,
+      x = clamp(p.x + step * (side * Math.cos(a) - forward * Math.sin(a)), -499, 499),
+      z = clamp(p.z - step * (side * Math.sin(a) + forward * Math.cos(a)), -499, 499)
+    const deck = boreFloor(this.world.tracks, x, z, p.y - 1.7 * unit, height(this.project, x, z))
+    if (
+      deck === undefined &&
+      this.project.objects.some(
+        (o) =>
+          isBuilding(o) &&
+          !['stop', 'station', 'parking', 'plaza'].includes(o.kind) &&
+          footprint(o, { x, z }, 1.2) &&
+          (!footprint(o, p, 1.2) || dist({ x, z }, o) <= dist(p, o)),
+      )
+    )
+      return
+    const y = (deck ?? this.groundAt(x, z, p.y)) + 1.7 * unit
+    if (y < unit * 1.68 || Math.abs(y - p.y) > unit * 1.4) return
+    p.set(x, y, z)
+  }
+  constructor(
+    public canvas: HTMLCanvasElement,
+    public project: Project,
+  ) {
+    this.renderer = new T.WebGLRenderer({
+      canvas,
+      antialias: true,
+      alpha: true,
+      preserveDrawingBuffer: true,
+    })
+    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.autoUpdate = false
+    this.renderer.shadowMap.type = T.PCFSoftShadowMap
+    this.lamp.position.set(-620, 880, 370)
+    this.lamp.castShadow = true
+    Object.assign(this.lamp.shadow.camera, {
+      left: -750,
+      right: 750,
+      bottom: -750,
+      top: 750,
+      near: 50,
+      far: 2400,
+    })
+    this.lamp.shadow.mapSize.set(2048, 2048)
+    this.lamp.shadow.radius = 2
+    this.scene.add(this.lamp, this.lamp.target, this.sky)
+    this.grid.position.y = -55
+    this.grid.material.transparent = true
+    this.grid.material.opacity = 0.19
+    this.scene.add(this.grid, this.cars)
+    this.guides.id = 'guides'
+    canvas.after(this.guides)
+    this.world = build(project)
+    this.crowd = new Crowd(this)
+    this.crowd.refresh()
+    this.scene.add(this.world.root)
+    this.renderer.shadowMap.needsUpdate = true
+    window.addEventListener('resize', () => this.resize())
+    canvas.addEventListener('webglcontextrestored', () => this.refresh())
+    this.resize()
+    this.style()
+    this.light(this.hour)
+  }
+  refresh(m = this.project) {
+    this.project = m
+    this.scene.remove(this.world.root)
+    free(this.world.root)
+    this.world = build(m)
+    this.scene.add(this.world.root)
+    this.style()
+    this.visibility()
+    this.crowd.refresh()
+    if (this.running) this.traffic(true)
+  }
+  visibility() {
+    for (const obj of this.world.root.children) obj.visible = !this.hidden.has(obj.name as Layer)
+    this.cars.visible = !this.hidden.has('road')
+    this.renderer.shadowMap.needsUpdate = true
+    this.draw()
+  }
+  resize() {
+    const w = this.canvas.clientWidth,
+      h = this.canvas.clientHeight
+    this.renderer.setPixelRatio(Math.min(2, Math.max(1.25, devicePixelRatio)))
+    this.renderer.setSize(w, h, false)
+    this.eye.aspect = w / h
+    this.eye.updateProjectionMatrix()
+    this.guides.width = w * this.renderer.getPixelRatio()
+    this.guides.height = h * this.renderer.getPixelRatio()
+    this.position()
+  }
+  position() {
+    const w = this.canvas.clientWidth,
+      h = this.canvas.clientHeight
+    const panel = document.querySelector<HTMLElement>('#inspector')!
+    const dock = panel && panel.offsetWidth && w >= 860 ? panel.offsetWidth + 20 : 0
+    const right = dock + 14,
+      left = w >= 700 ? 81 : 14
+    const width = w - left - right
+    const elev = this.plan ? PI / 2 - 0.00001 : this.tilt
+    const yaw = this.plan ? 0 : this.azimuth
+    const scale =
+      this.zoom *
+      Math.min(width / (this.plan ? 1070 : 1390), (h - (w < 700 ? 146 : 70)) / (this.plan ? 1070 : 1000))
+    this.scale = scale
+    const cx = (w + left - right) / 2,
+      cy = h * 0.5 + (w < 700 ? -18 : this.plan ? -19 : -5)
+    Object.assign(this.camera, {
+      left: -cx / scale,
+      right: (w - cx) / scale,
+      top: cy / scale,
+      bottom: -(h - cy) / scale,
+    })
+    this.camera.position
+      .set(Math.sin(yaw) * Math.cos(elev), Math.sin(elev), Math.cos(yaw) * Math.cos(elev))
+      .multiplyScalar(2600)
+      .add(this.focus)
+    this.camera.lookAt(this.focus)
+    this.camera.updateProjectionMatrix()
+    this.camera.updateMatrixWorld()
+    this.drawGuides()
+    this.updateHUD()
+    this.draw()
+  }
+  pan(dx: number, dy: number) {
+    const t = this.plan ? 0 : this.azimuth
+    const u = -dx / this.scale,
+      v = -dy / this.scale / (this.plan ? 1 : Math.sin(this.tilt))
+    this.focus.x = clamp(this.focus.x + u * Math.cos(t) + v * Math.sin(t), -650, 650)
+    this.focus.z = clamp(this.focus.z - u * Math.sin(t) + v * Math.cos(t), -650, 650)
+    this.position()
+  }
+  reset() {
+    this.focus.set(0, 0, 0)
+    this.azimuth = 0.5
+    this.tilt = 0.67
+    this.zoom = 1
+    this.position()
+  }
+  magnify(factor: number, x?: number, y?: number) {
+    const old = this.zoom
+    this.zoom = clamp(this.zoom * factor, 0.48, 380)
+    this.position()
+    if (x !== undefined && y !== undefined) {
+      const c = this.camera
+      this.pan(
+        (x + c.left * this.scale) * (1 - this.zoom / old),
+        (y - this.canvas.getBoundingClientRect().top - c.top * this.scale) * (1 - this.zoom / old),
+      )
+    }
+  }
+  pick(x: number, y: number, objects = false) {
+    const rect = this.canvas.getBoundingClientRect()
+    this.ray.setFromCamera(
+      new T.Vector2(((x - rect.left) / rect.width) * 2 - 1, 1 - ((y - rect.top) / rect.height) * 2),
+      this.camera,
+    )
+    if (!objects) {
+      // Walk the height field along the orthographic ray, then refine the first crossing.
+      const { origin, direction } = this.ray.ray
+      const position = (y: number) => {
+        const t = (y - origin.y) / direction.y
+        return { x: origin.x + t * direction.x, z: origin.z + t * direction.z }
+      }
+      const floor = this.hidden.has('water') ? -36 : 0
+      const step = Math.abs(direction.y) * 4
+      for (let y = 391; y >= floor - step; y -= step) {
+        const p = position(y)
+        if (
+          Math.max(Math.abs(p.x), Math.abs(p.z)) > 500 ||
+          y > Math.max(floor, height(this.project, p.x, p.z))
+        )
+          continue
+        let a = y,
+          b = y + step
+        for (let i = 0; i < 8; i++) {
+          const mid = (a + b) / 2,
+            { x, z } = position(mid)
+          if (mid > Math.max(floor, height(this.project, x, z))) b = mid
+          else a = mid
+        }
+        const pt = position(a)
+        return { p: { x: clamp(pt.x, -500, 500), z: clamp(pt.z, -500, 500) }, entity: undefined, y: a }
+      }
+      return
+    }
+    const targets = this.world.root.children.filter((o) => o.visible)
+    const hit = this.ray.intersectObjects(targets, false)[0]
+    if (!hit) return
+    const ranges = this.world.ownership.get(hit.object)
+    const entity =
+      hit.instanceId !== undefined
+        ? ranges?.[hit.instanceId]?.entity
+        : ranges?.find((it) => it.end > hit.faceIndex!)?.entity
+    const p = { x: hit.point.x, z: hit.point.z }
+    const river =
+      !entity && !this.hidden.has('water') && Math.abs(hit.point.y) < 1
+        ? pickRiver(this.project, p, 3 / this.scale)
+        : undefined
+    return { p, entity: entity ?? river, y: hit.point.y }
+  }
+  // Guides are projected separately so cursor movement doesn't redraw the entire map.
+  private guide: { object: Entity | null; points: Point[]; radius: number } = {
+    object: null,
+    points: [],
+    radius: 0,
+  }
+  outline(object: Entity | null, points: Point[] = [], radius = 0) {
+    this.guide = { object, points, radius }
+    this.drawGuides()
+  }
+  private drawGuides() {
+    const ctx = this.guides.getContext('2d')!
+    const { object, points, radius } = this.guide
+    const width = this.canvas.clientWidth,
+      h = this.canvas.clientHeight
+    const ratio = this.guides.width / width
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+    ctx.clearRect(0, 0, width, h)
+    this.grips = []
+    const pos = new T.Vector3()
+    const project = (p: Point, y = Math.max(0, height(this.project, p.x, p.z)) + 1.8) => {
+      pos.set(p.x, y, p.z).project(this.camera)
+      return [(1 + pos.x) * width * 0.5, (1 - pos.y) * h * 0.5] as const
+    }
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+    this.survey.draw(
+      ctx,
+      this.project,
+      this.world.tracks,
+      project,
+      object,
+      this.canvas.getBoundingClientRect().top,
+      this.grips,
+      !this.hidden.has('road'),
+    )
+    if ((!points.length && !object) || object?.kind === 'tunnel') return
+    ctx.beginPath()
+    function line(pts: Point[], loop = false) {
+      pts.forEach((v, i) => {
+        const [x, y] = project(v)
+        if (!i) ctx.moveTo(x, y)
+        else ctx.lineTo(x, y)
+      })
+      if (loop) ctx.closePath()
+    }
+    if (object && 'points' in object) {
+      if (object.kind === 'river') {
+        // Draw both proposed banks while editing, even before the mesh refresh on release.
+        for (const side of [-1, 1]) {
+          ctx.beginPath()
+          object.points.forEach((v, i) => {
+            const n = bankNormal(object.points, i),
+              r = (side * (v.width ?? object.w)) / 2
+            const xy = project({ x: v.x + n.x * r, z: v.z + n.z * r }, 0.25)
+            if (!i) ctx.moveTo(...xy)
+            else ctx.lineTo(...xy)
+          })
+          ctx.strokeStyle = '#083e4baa'
+          ctx.lineWidth = 3.4
+          ctx.stroke()
+          ctx.strokeStyle = '#81fff2'
+          ctx.lineWidth = 1.6
+          ctx.stroke()
+        }
+        ctx.beginPath()
+        object.points.forEach((v, i) => {
+          const a = project(v, 0.25)
+          if (i) ctx.lineTo(...a)
+          else ctx.moveTo(...a)
+        })
+      } else if (object.kind === 'foot' || object.kind === 'bike') {
+        pathProfile(this.project, object).profile.forEach((v, i) => {
+          const [x, y] = project(v, v.y + 0.1)
+          if (!i) ctx.moveTo(x, y)
+          else ctx.lineTo(x, y)
+        })
+      } else {
+        const track =
+          routeType(object) && object.points.length > 1
+            ? roadProfile(this.project, object)
+            : this.world.tracks.get(object)
+        if (track && track.length && dist(track[0], object.points[0]) < 0.001) {
+          track.forEach((v, i) => {
+            const [x, y] = project(v, v.y + 0.2)
+            if (!i) ctx.moveTo(x, y)
+            else ctx.lineTo(x, y)
+          })
+        } else line(object.points)
+      }
+    } else if (object) {
+      const o = object,
+        cos = Math.cos(o.angle),
+        sin = Math.sin(o.angle),
+        alt = height(this.project, o.x, o.z) + (o.offset ?? 0)
+      const corners = [
+        [-1, -1],
+        [-1, 1],
+        [1, 1],
+        [1, -1],
+      ].map(([u, v]) => ({
+        x: o.x + (cos * u * o.w - sin * v * o.d) / 2,
+        z: o.z + (sin * u * o.w + cos * v * o.d) / 2,
+      }))
+      // Only outline the projected silhouette. Back edges used to cut
+      // straight through the selected facade and its doorway.
+      const cloud = corners.flatMap((c) => [project(c, alt), project(c, alt + o.h)])
+      const roof = roofProfile(o)
+      if (roof) {
+        for (const s of [-1, 1]) {
+          const u = s * (roof.L - roof.inset)
+          cloud.push(project({ x: o.x + cos * u, z: o.z + sin * u }, alt + roof.peak))
+        }
+      }
+      cloud.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+      const chain = (points: typeof cloud) => {
+        const out: typeof cloud = []
+        for (const p of points) {
+          while (out.length >= 2) {
+            const a = out.at(-2)!,
+              b = out.at(-1)!
+            if ((b[0] - a[0]) * (p[1] - a[1]) > (b[1] - a[1]) * (p[0] - a[0])) break
+            out.pop()
+          }
+          out.push(p)
+        }
+        out.pop()
+        return out
+      }
+      const outline = [...chain(cloud), ...chain(cloud.reverse())]
+      outline.forEach((v, i) => (i ? ctx.lineTo(...v) : ctx.moveTo(...v)))
+      ctx.closePath()
+    }
+    if (points.length) {
+      if (points.length > 1) line(points)
+      if (radius) {
+        const p = points.at(-1)!
+        line(
+          Array.from({ length: 64 }, (_, i) => ({
+            x: p.x + Math.sin((i * PI) / 32) * radius,
+            z: p.z + Math.cos((i * PI) / 32) * radius,
+          })),
+          true,
+        )
+      } else
+        for (const p of points) {
+          const [x, y] = project(p)
+          ctx.moveTo(x + 3.5, y)
+          ctx.arc(x, y, 3.5, 0, PI * 2)
+        }
+    }
+    ctx.strokeStyle = '#12200dcc'
+    ctx.lineWidth = 3.7
+    ctx.stroke()
+    ctx.strokeStyle = '#c1ff62'
+    ctx.lineWidth = 1.8
+    ctx.stroke()
+    if (object && 'x' in object) {
+      const e = this.world.access.doors.get(object)
+      if (e) {
+        const color = e.link ? '#7bfff0' : '#ffb06e'
+        const coords = [e.door, e.step, ...(e.link ? [e.link] : [])].map((p) => project(p, p.y + 0.14))
+        ctx.beginPath()
+        coords.forEach(([x, y], i) => {
+          if (i) ctx.lineTo(x, y)
+          else ctx.moveTo(x, y)
+        })
+        ctx.strokeStyle = '#182a2e'
+        ctx.lineWidth = 5
+        ctx.stroke()
+        ctx.strokeStyle = color
+        ctx.lineWidth = 2.4
+        ctx.stroke()
+        for (const [x, y] of [coords[0], coords.at(-1)!]) {
+          ctx.beginPath()
+          ctx.arc(x, y, 5, 0, Math.PI * 2)
+          ctx.fillStyle = color
+          ctx.fill()
+          ctx.strokeStyle = '#182a2e'
+          ctx.lineWidth = 1.7
+          ctx.stroke()
+        }
+      }
+    }
+    if (
+      object &&
+      'points' in object &&
+      (routeType(object) || object.kind === 'river') &&
+      object.points.length >= 2
+    ) {
+      const k = knots(object),
+        t = object.kind === 'river' ? [] : roadProfile(this.project, object)
+      const pixel = (p: Point) => {
+        if (!t.length) return project(p, 0.25)
+        let closest = t[0]
+        for (const v of t) if (dist(p, v) < dist(p, closest)) closest = v
+        return project(p, closest.y + 0.25)
+      }
+      const dot = (p: Point, i: number, kind: Grip['kind']) => {
+        const [x, y] = pixel(p),
+          anchor = kind === 'anchor',
+          plus = kind === 'plus',
+          r = anchor ? 5.8 : 4.7
+        this.grips.push({ x, y: y + this.canvas.getBoundingClientRect().top, p, i, kind })
+        ctx.beginPath()
+        ctx.arc(x, y, r, 0, Math.PI * 2)
+        ctx.fillStyle = anchor ? (i === this.active ? '#bef861' : '#fff') : plus ? '#23272e' : '#8de0fc'
+        ctx.fill()
+        ctx.strokeStyle = plus ? '#c5fc77' : '#18231c'
+        ctx.lineWidth = 1.6
+        ctx.stroke()
+        if (plus) {
+          ctx.fillStyle = '#cef98d'
+          ctx.fillRect(x - 2.6, y - 0.6, 5.2, 1.2)
+          ctx.fillRect(x - 0.6, y - 2.6, 1.2, 5.2)
+        }
+      }
+      k.forEach((v, i) => {
+        if (i === k.length - 1) return
+        const a = pixel(v),
+          b = pixel(k[i + 1])
+        if (Math.hypot(a[0] - b[0], a[1] - b[1]) > 32) dot(cubic(k, i, 0.5, object.smooth), i, 'plus')
+      })
+      const i = clamp(this.active, 0, k.length - 1)
+      for (const side of ['incoming', 'outgoing'] as const) {
+        if (!k[i + (side === 'incoming' ? -1 : 1)]) continue
+        const p = lever(k, i, side, object.smooth)
+        ctx.beginPath()
+        ctx.moveTo(...pixel(k[i]))
+        ctx.lineTo(...pixel(p))
+        ctx.strokeStyle = '#7ed9fd'
+        ctx.lineWidth = 1.65
+        ctx.setLineDash([4, 3])
+        ctx.stroke()
+        ctx.setLineDash([])
+        dot(p, i, side)
+      }
+      if (object.kind === 'river') {
+        const top = this.canvas.getBoundingClientRect().top
+        k.forEach((v, j) => {
+          const a = pixel(v),
+            w = v.width ?? object.w
+          const incoming = j ? lever(k, j, 'incoming', object.smooth) : v
+          const outgoing = j < k.length - 1 ? lever(k, j, 'outgoing', object.smooth) : v
+          const n = bankNormal([incoming, v, outgoing], 1)
+          const b = pixel({ x: v.x + (n.x * w) / 2, z: v.z + (n.z * w) / 2 })
+          const dx = b[0] - a[0],
+            dy = b[1] - a[1],
+            size = Math.max(0.001, Math.hypot(dx, dy))
+          if (j !== i && (size < 15 || this.scale < 0.78)) return
+          const mult = Math.max(1, 19 / size)
+          for (const side of [-1, 1]) {
+            const x = a[0] + side * dx * mult,
+              y = a[1] + side * dy * mult
+            ctx.beginPath()
+            ctx.moveTo(...a)
+            ctx.lineTo(x, y)
+            ctx.strokeStyle = '#0a3549aa'
+            ctx.lineWidth = 3.5
+            ctx.stroke()
+            ctx.lineWidth = 1.5
+            ctx.strokeStyle = '#80fff9'
+            ctx.stroke()
+            ctx.save()
+            ctx.translate(x, y)
+            ctx.rotate(Math.PI / 4)
+            const s = j === i ? 5.7 : 4.7
+            ctx.fillStyle = '#56f2e5'
+            ctx.fillRect(-s, -s, 2 * s, 2 * s)
+            ctx.strokeStyle = '#123c47'
+            ctx.lineWidth = 1.7
+            ctx.strokeRect(-s, -s, 2 * s, 2 * s)
+            ctx.restore()
+            this.grips.push({
+              kind: 'width',
+              i: j,
+              p: v,
+              x,
+              y: y + top,
+              normal: { x: n.x * side, z: n.z * side },
+              width: w,
+            })
+            if (j === i && side === (dy > 0 ? -1 : 1)) {
+              const text = +((w * this.project.settings.size) / 1000).toFixed(1) + ' m'
+              ctx.save()
+              ctx.font = '600 12px Inter, sans-serif'
+              const box = ctx.measureText(text).width + 18
+              ctx.fillStyle = '#102029f2'
+              ctx.beginPath()
+              ctx.roundRect(x - box / 2, y - 35, box, 22, 6)
+              ctx.fill()
+              ctx.textAlign = 'center'
+              ctx.fillStyle = '#91fff6'
+              ctx.fillText(text, x, y - 20)
+              ctx.restore()
+            }
+          }
+        })
+      }
+      k.forEach((v, i) => dot(v, i, 'anchor'))
+    }
+  }
+
+  traffic(on: boolean) {
+    this.running = on
+    this.animated = []
+    free(this.cars)
+    if (on)
+      for (const [r, track] of this.world.tracks) {
+        if (r.kind !== 'road' || track.length < 2) continue
+        const length = track.at(-1)!.length
+        for (
+          let i = 0;
+          i < Math.max(2, r.lanes ?? 2, (length / 124) * Math.max(1, (r.lanes ?? 2) / 2));
+          i++
+        ) {
+          const car = new T.Group()
+          const body = new T.Mesh(
+            new T.BoxGeometry(7.5, 2.5, 3.8),
+            new T.MeshLambertMaterial({
+              color: [0xff6027, 0xfefefa, 0xfbd33c, 0x41b8e3][this.animated.length % 4],
+            }),
+          )
+          const roof = new T.Mesh(
+            new T.BoxGeometry(4, 1.5, 3.4),
+            new T.MeshLambertMaterial({ color: 0x364656 }),
+          )
+          roof.position.y = 1.6
+          car.add(body, roof)
+          this.cars.add(car)
+          car.scale.setScalar(Math.min(0.64, r.w / ((r.lanes ?? 2) * 4.5)))
+          this.animated.push({
+            car,
+            driver: new Driver(r, this.world.tracks, this.world.junctions, this.animated.length + 1, i),
+          })
+        }
+      }
+    this.draw()
+  }
+  draw() {
+    if (this.pending) return
+    this.pending = true
+    requestAnimationFrame((time) => {
+      this.pending = false
+      const dt = clamp((time - this.clock) / 1000, 0, 0.12)
+      this.clock = time
+      if (this.running)
+        for (const { car, driver } of this.animated) {
+          const p = driver.tick((dt * 1000) / this.project.settings.size)
+          car.position.set(p.x, p.y + 1.4 * car.scale.x, p.z)
+          car.rotation.y = -p.angle
+        }
+      if (this.cycle) this.light((this.hour + dt * 0.4) % 24)
+      if (this.walking) this.stride(dt)
+      if (this.cycle || this.running || this.walking) this.draw()
+      this.fitShadows()
+      this.crowd.tick(dt)
+      this.renderer.render(this.scene, this.walking ? this.eye : this.camera)
+    })
+  }
+}
