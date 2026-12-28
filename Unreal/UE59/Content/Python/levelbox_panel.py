@@ -1,4 +1,4 @@
-"""Level Box 0.11-dev. Editor-only panel, loaded by EUW_LevelBox."""
+"""Level Box 0.12-preview. Editor-only panel, loaded by EUW_LevelBox."""
 from pathlib import Path
 import json
 import random
@@ -11,7 +11,9 @@ import uuid
 import unreal as u
 import levelbox_editor as lb
 import levelbox_workflow as wf
+from levelbox_studio import Studio
 resume=None
+open_view=None
 
 PROJECT = Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir()))
 SAVED = Path(u.Paths.convert_relative_path_to_full(u.Paths.project_saved_dir())) / 'LevelBox'
@@ -111,7 +113,7 @@ def focus(owner):
     A.set_selected_level_actors([owner])
 
 
-def prepare_map(owner,style='modern'):
+def prepare_map(owner,style='modern',preserve_existing=False,detailed=()):
     def mesh(n):return u.load_asset(lb.ROOT+'Meshes/SM_LB_'+n)
     jp=style=='japan'
     rules={'tree':'Zelkova','house':'Machiya' if jp else 'Courtyard','shop':'Shophouse','tower':'Midrise',
@@ -126,8 +128,11 @@ def prepare_map(owner,style='modern'):
     for prop,values in [('SlotMeshes',rules),('Alternates',alts)]:
         current=dict(owner.get_editor_property(prop))
         for key,name in values.items():
+            if key in detailed:
+                continue
             existing=current.get(key)
-            if not existing or existing.get_path_name().split('.')[0] in [lb.ROOT+'Meshes/SM_LB_'+n for n in ('Fir','Loft','Arcade','Linden')]:
+            if not existing or (not preserve_existing and existing.get_path_name().split('.')[0] in
+                                [lb.ROOT+'Meshes/SM_LB_'+n for n in ('Fir','Loft','Arcade','Linden')]):
                 current[key]=mesh(name)
         owner.set_editor_property(prop,current)
 
@@ -135,12 +140,13 @@ def prepare_map(owner,style='modern'):
 def safe_position(pos,size,tiles=None):
     tiles=tiles or {}
     wide=1+2*max(tiles.get('left',0),tiles.get('right',0))
+    deep=1+2*max(tiles.get('top',0),tiles.get('bottom',0))
     # Avoid unrelated starter landscapes crossing through the sea and river beds.
     z=pos.z
     for a in wf.A.get_all_level_actors():
         if isinstance(a,u.LandscapeProxy):
             o,e=a.get_actor_bounds(False)
-            if abs(pos.x-o.x)<size*50*wide+e.x and abs(pos.y-o.y)<size*50+e.y:
+            if abs(pos.x-o.x)<size*50*wide+e.x and abs(pos.y-o.y)<size*50*deep+e.y:
                 z=max(z,o.z+e.z+size*5+300)
     return V(pos.x,pos.y,z)
 
@@ -151,18 +157,29 @@ def free_location(size,tiles=None):
     edge=max([o.x+e.x for o,e in (bounds(a) for a in maps)]+[0])
     return safe_position(V(edge+size*50+extra+10000 if maps else 0,0,0),size,tiles)
 
-def apply_packet(packet,directory,replace=False):
+def confirm_replacement(target):
+    message='Generierte Inhalte von „'+target.get_actor_label()+'“ ersetzen? Änderungen an generierten Kindern gehen verloren. Eigene Regeln bleiben erhalten.'
+    original=Path(target.get_editor_property('SourceFile').file_path)
+    if (PROJECT/original).is_file():
+        message+=' Nach Strg+Z können Flächen einen erneuten Import der vorherigen Quelldatei benötigen.'
+    else:
+        message+=' Für diese Karte ist keine vorherige Unreal-Quelldatei zum erneuten Import verfügbar.'
+    return u.EditorDialog.show_message('Level Box',message,u.AppMsgType.YES_NO)==u.AppReturnType.YES
+
+
+def apply_packet(packet,directory,replace=False,target_owner=None,persist=False):
     if L.is_in_play_in_editor():raise ValueError('Zuerst den Spielmodus beenden.')
     settings=packet['LevelBoxGenerator']['settings']
     old_selection=list(A.get_selected_level_actors())
-    target=wf.current() if replace else None
+    target=(target_owner if target_owner is not None else wf.current()) if replace else None
     if replace:
-        adjusted=safe_position(target.get_actor_location(),settings['size'],packet.get('Tiles'))
-        move=adjusted.z-target.get_actor_location().z
-        message='Generierte Inhalte von „'+target.get_actor_label()+'“ ersetzen? Änderungen an generierten Kindern gehen verloren. Eigene Regeln bleiben erhalten.'
-        if move>0:message+=f' Die Karte wird um {move/100:.1f} m über das vorhandene Landscape angehoben.'
-        if u.EditorDialog.show_message('Level Box',message,u.AppMsgType.YES_NO)!=u.AppReturnType.YES:
+        if not u.SystemLibrary.is_valid(target) or target not in wf.owners():
+            raise ValueError('Die Zielkarte ist im aktuellen Level nicht verfügbar.')
+        if not confirm_replacement(target):
             return None
+    if persist:
+        directory=wf.persist(directory)
+    source=u.FilePath(file_path=os.path.relpath(directory/'Map.levelbox.ue.json',PROJECT).replace(chr(92),'/'))
     with u.ScopedEditorTransaction('Level Box | Karte erzeugen'):
         if not target:
             pos=free_location(settings['size'],packet.get('Tiles'))
@@ -173,9 +190,9 @@ def apply_packet(packet,directory,replace=False):
             if not replace:
                 target.set_actor_label('Level Box · '+LAND[settings['land']]+' '+str(settings['seed']))
             prev=[dict(target.get_editor_property(k)) for k in ('SlotMeshes','Alternates','LayerMaterials')]
-            prepare_map(target,settings.get('styleSet'))
+            detail_slots={s['Layer'] for s in packet['Surfaces'] if s.get('OwnerId')}
+            prepare_map(target,settings.get('styleSet'),preserve_existing=replace,detailed=detail_slots)
             lb.rebuild(target,packet)
-            if replace and move>0:target.set_actor_location(adjusted,False,True)
         except Exception:
             if replace:target.set_editor_properties(dict(SlotMeshes=prev[0],Alternates=prev[1],LayerMaterials=prev[2]))
             else:
@@ -184,7 +201,7 @@ def apply_packet(packet,directory,replace=False):
             raise
         # A generated map's recipe travels inside NetworkJSON. The export is a local cache.
         target.modify()
-        target.set_editor_property('SourceFile',u.FilePath(file_path=os.path.relpath(directory/'Map.levelbox.ue.json',PROJECT).replace(chr(92),'/')))
+        target.set_editor_property('SourceFile',source)
     focus(target)
     return target
 
@@ -192,6 +209,7 @@ def apply_packet(packet,directory,replace=False):
 class Panel:
     def __init__(self,widget):
         self.widget=widget
+        self.tab_id=ED.get_tab_id_from_blueprint(u.load_asset(TAB))
         self.root=widget.get_editor_property('LevelBoxRoot')
         self.tree=self.root.get_outer()
         self.cfg=DEFAULTS.copy()
@@ -215,6 +233,15 @@ class Panel:
         self.busy=False
         self.last=0
         self.buttons={}
+        self.view='workbench'
+        self.studio_session=Studio()
+        self.studio_shell=None
+        self.studio_browser=None
+        self.studio_url=None
+        self.studio_navigation=None
+        self.browser_probe_at=0
+        self.map_changed=self.studio_session.on_map_changed
+        L.get_editor_property('on_map_changed').add_callable(self.map_changed)
         try:
             state=json.loads((SAVED/'Panel.json').read_text('utf-8'))
             self.cfg=read_settings(state['settings'])
@@ -314,6 +341,117 @@ class Panel:
         self.notice=str(s)
         self.issue=error
         self.redraw=True
+
+    def studio_status(self):
+        session=self.studio_session
+        self.studio_notice.set_text(session.status)
+        self.studio_notice.set_color_and_opacity(tint('ffa492' if session.error else SUB))
+        owner=session.target()
+        level=session.level_package.rsplit('/',1)[-1].split('.')[0] if session.level_package else '–'
+        self.studio_title.set_text(f'{level} · {owner.get_actor_label()}' if owner else level)
+        valid=session.can_apply()
+        self.buttons['Im Level platzieren'].set_is_enabled(valid)
+        self.buttons['Neues Level erstellen'].set_is_enabled(valid)
+        self.buttons['Karte aktualisieren'].set_is_enabled(valid and owner is not None)
+        self.buttons['Vorschau im Level'].set_is_enabled(valid)
+        self.buttons['Exportordner'].set_is_enabled(session.folder is not None)
+        visible(self.studio_recover,session.recovery is not None)
+        visible(self.studio_repair,session.geometry_recovery_target() is not None)
+        if self.studio_url!=session.url:
+            self.studio_canvas.clear_children()
+            self.studio_browser=None
+            self.studio_url=session.url
+            if session.url:
+                browser=self.make(u.WebBrowser,initial_url=session.url)
+                self.bind(browser,'on_before_popup',lambda url,frame:None)
+                self.bind(browser,'on_url_changed',self.studio_navigation_changed)
+                self.bind(browser,'on_console_message',self.studio_console)
+                self.studio_canvas.add_child(browser)
+                self.studio_browser=browser
+                self.studio_canvas.set_horizontal_alignment(H.H_ALIGN_FILL)
+                self.studio_canvas.set_vertical_alignment(W.V_ALIGN_FILL)
+                self.browser_probe_at=time.monotonic()+3
+        if self.studio_browser and self.studio_navigation:
+            self.studio_navigation=None
+            self.studio_browser.load_url(self.studio_url)
+        if self.studio_browser and self.browser_probe_at and time.monotonic()>=self.browser_probe_at:
+            if self.studio_browser.get_url()==self.studio_url and self.studio_browser.get_title_text():
+                self.browser_probe_at=0
+                self.studio_browser.execute_javascript(
+                    'console.info("Level Box Studio WebGL2: " + Boolean(document.createElement("canvas").getContext("webgl2")))')
+
+    def studio_navigation_changed(self,text):
+        url=str(text)
+        if url not in ('','about:blank',self.studio_url):
+            self.studio_navigation=url
+
+    def studio_console(self,message,source,line):
+        if str(message).startswith('Level Box Studio WebGL2:'):
+            u.log(str(message))
+        elif 'WebGL' in str(message):
+            u.log_warning('Level Box Studio | '+str(message)[:200])
+
+    def render_studio(self):
+        if not self.studio_shell:
+            self.root.clear_children()
+            self.root.set_brush(brush(BG,0))
+            self.root.set_padding(pad(0))
+            self.root.set_horizontal_alignment(H.H_ALIGN_FILL)
+            self.root.set_vertical_alignment(W.V_ALIGN_FILL)
+            self.callbacks=[]
+            self.buttons={}
+            shell=self.studio_shell=attach(self.root,self.make(u.VerticalBox))
+            header=attach(shell,self.area(INK,(8,6,8,6)))
+            toolbar=attach(header,self.make(u.VerticalBox))
+            row=self.row(toolbar)
+            for label,action in (
+                    ('Aktive Karte',self.edit_map),('Leere Karte',lambda:self.show_studio(None)),
+                    ('Nordhafen',lambda:self.show_studio(PROJECT/'LevelBox/Examples/Nordhafen.levelbox.json')),
+                    ('Exportordner',self.studio_session.show_exports),
+                    ('Unreal-Werkzeuge',self.show_workbench)):
+                attach(row,self.button(label,action,height=28),(0,0,6,0))
+            self.studio_recover=attach(row,self.button('Entwurf wiederherstellen',self.studio_session.restore_draft,height=28),
+                                       (0,0,6,0))
+            self.studio_title=attach(row,self.text('',9,SUB,wrap=True),(4,0,0,0),1,True)
+            row=self.row(toolbar,(0,5,0,0))
+            attach(row,self.button('Vorschau im Level',self.studio_session.viewport_preview,height=28),(0,0,6,0))
+            for label,mode in (('Im Level platzieren','add'),('Karte aktualisieren','replace'),
+                               ('Neues Level erstellen','new')):
+                attach(row,self.button(label,lambda mode=mode:self.studio_session.apply(mode),height=28),
+                       (0,0,6,0))
+            self.studio_repair=attach(row,self.button('Geometrie wiederherstellen',self.studio_session.restore_geometry,
+                height=28,tip='Importiert die generierten Inhalte aus der vorherigen Unreal-Quelldatei erneut.'),(0,0,6,0))
+            self.studio_notice=attach(row,self.text('',9,SUB,wrap=True),(4,0,0,0),1,True)
+            self.studio_canvas=attach(shell,self.area(BG),fill=1)
+        self.studio_status()
+
+    def show_workbench(self):
+        self.view='workbench'
+        self.studio_shell=None
+        self.studio_browser=None
+        self.studio_url=None
+        self.redraw=True
+
+    def show_studio(self,source,owner=None):
+        self.view='studio'
+        self.redraw=True
+        try:
+            self.studio_session.open(source,owner)
+        except Exception as exc:
+            self.studio_session.tell(str(exc),True)
+            u.log_warning('Level Box Studio | '+traceback.format_exc())
+
+    def default_studio(self):
+        if self.studio_session.folder:
+            self.view='studio'
+            self.redraw=True
+            return
+        try:
+            owner=wf.current()
+            source=wf.project(owner)
+        except ValueError:
+            source=owner=None
+        self.show_studio(source,owner)
 
     def change(self,key,val):
         if self.cfg[key]==val:return
@@ -526,6 +664,9 @@ class Panel:
 
     def render(self):
         self.redraw=False
+        if self.view=='studio':
+            self.render_studio()
+            return
         self.callbacks=[]
         self.buttons={}
         self.root.clear_children()
@@ -546,7 +687,7 @@ class Panel:
             btn=self.button(page,lambda page=page:self.switch(page),'active' if self.page==page else 'base',30)
             attach(row,btn if self.compact else self.size(btn,102),(6,0,0,0),1 if self.compact else 0,True)
         bar=self.row(body,(14,9,14,0))
-        attach(bar,self.button('Studio öffnen',self.studio,'main',35,'Vollständiger Webeditor mit 2D, 3D und allen Werkzeugen. Läuft lokal im Browser.',enabled=bool(self.directory and not self.job and not self.due and self.cfg==self.preview_cfg)),fill=1)
+        attach(bar,self.button('Studio öffnen',self.studio,'main',35,'Öffnet den Entwurf direkt im Unreal-Studio.',enabled=bool(self.directory and not self.job and not self.due and self.cfg==self.preview_cfg)),fill=1)
         attach(bar,self.button('Level bearbeiten',self.edit_map,'base',35,'Gespeicherte Karte im Studio öffnen.'),(6,0,0,0),1)
         scroll=attach(body,self.make(u.ScrollBox),fill=1)
         layout=attach(scroll,self.make(u.VerticalBox if self.compact else u.HorizontalBox))
@@ -597,13 +738,11 @@ class Panel:
 
     def studio(self):
         if self.job or self.due or not self.directory or self.cfg!=self.preview_cfg:raise ValueError('Vorschau wird vorbereitet.')
-        wf.studio(self.directory/'Map.levelbox.json')
-        self.message('Im Studio mit „An Unreal senden“ zur Vorschau übertragen.')
+        self.show_studio(self.directory/'Map.levelbox.json')
 
     def edit_map(self):
-        wf.studio(wf.project(wf.current()))
-        self.mode='replace'
-        self.message('Original im Studio geöffnet. Am Ende „An Unreal senden“ wählen.')
+        owner=wf.current()
+        self.show_studio(wf.project(owner),owner)
 
     def original(self):
         self.start(wf.project(wf.current()))
@@ -639,8 +778,10 @@ class Panel:
             self.message('Erstelle '+wf.switch(directory=wf.persist(self.directory)))
             return
         if self.mode=='replace':wf.current()
-        owner=apply_packet(packet,wf.persist(self.directory),self.mode=='replace')
-        if owner:self.message(owner.get_actor_label()+' platziert. Level speichern oder mit Strg+Z zurücknehmen.')
+        owner=apply_packet(packet,self.directory,self.mode=='replace',persist=True)
+        if owner:
+            state=' aktualisiert.' if self.mode=='replace' else ' platziert. Level speichern oder mit Strg+Z zurücknehmen.'
+            self.message(owner.get_actor_label()+state)
 
     def from_actor(self):
         fields=json.loads(wf.current().get_editor_property('NetworkJSON') or '{}')
@@ -734,7 +875,9 @@ class Panel:
             self.time+=dt
             if self.time>.25:
                 self.time=0
-                wf.transfers(self)
+                self.studio_session.tick()
+                if self.view=='studio' and self.studio_shell:
+                    self.studio_status()
                 width=self.widget.get_editor_property('PanelWidth')
                 if width>0 and (width<530)!=self.compact:
                     self.compact=width<530
@@ -743,7 +886,7 @@ class Panel:
                 fn,self.request=self.request,None
                 if L.is_in_play_in_editor():raise ValueError('Zuerst den Spielmodus beenden.')
                 fn()
-            if not self.job and self.due and time.monotonic()>=self.due and not L.is_in_play_in_editor():
+            if self.view=='workbench' and not self.job and self.due and time.monotonic()>=self.due and not L.is_in_play_in_editor():
                 self.start()
             if self.job:
                 rc=self.job.poll()
@@ -762,13 +905,16 @@ class Panel:
                     self.job=None
                     raise ValueError('Zeitlimit erreicht. Bitte Vorschau neu starten.')
         except Exception as exc:
-            self.message(str(exc)[:280],True)
+            if self.view=='studio':
+                self.studio_session.tell(str(exc),True)
+                self.redraw=True
+            else:self.message(str(exc)[:280],True)
             u.log_warning('Level Box | '+traceback.format_exc())
         finally:self.busy=False
         if self.redraw:
-            offset=self.scroll.get_scroll_offset() if hasattr(self,'scroll') else 0
+            offset=self.scroll.get_scroll_offset() if self.view=='workbench' and hasattr(self,'scroll') else 0
             self.render()
-            self.scroll.set_scroll_offset(offset)
+            if self.view=='workbench':self.scroll.set_scroll_offset(offset)
 
 
 def stop():
@@ -777,6 +923,9 @@ def stop():
         u.unregister_slate_post_tick_callback(handle)
         handle=None
     if panel and panel.job and panel.job.poll() is None:panel.job.terminate()
+    if panel:
+        L.get_editor_property('on_map_changed').remove_callable(panel.map_changed)
+        panel.studio_session.stop()
     panel=None
 
 
@@ -787,16 +936,20 @@ def mount():
 
 
 def on_tick(dt):
-    global panel
+    global panel,open_view
     try:
         if panel is None:
             w=ED.find_utility_widget_from_blueprint(u.load_asset(TAB))
             if not w:return
             panel=Panel(w)
-            panel.render()
-        if not u.SystemLibrary.is_valid(panel.widget):
+            if open_view is None:open_view='studio'
+        if not u.SystemLibrary.is_valid(panel.widget) or not ED.does_tab_exist(panel.tab_id):
             stop()
             return
+        if open_view:
+            view,open_view=open_view,None
+            if view=='studio':panel.default_studio()
+            else:panel.show_workbench()
         panel.tick(dt)
     except Exception:
         u.log_error('Level Box | '+traceback.format_exc())
@@ -810,8 +963,12 @@ def show():
 
 
 def open_studio():
+    global open_view
+    open_view='studio'
     show()
-    def when_open(dt):
-        u.unregister_slate_post_tick_callback(timer)
-        if panel:panel.queue(panel.edit_map)
-    timer=u.register_slate_post_tick_callback(when_open)
+
+
+def open_workbench():
+    global open_view
+    open_view='workbench'
+    show()

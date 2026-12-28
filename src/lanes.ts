@@ -2,7 +2,7 @@ import type { Route } from './model'
 import { clamp } from './model'
 
 export const roadWidths = [0, 8, 16, 20, 24, 30, 36, 42, 48]
-export const railWidths = [0, 9, 16, 24, 32]
+export const railWidths = [0, 5.5, 11, 16.5, 22]
 
 export function lanePlan(r: Partial<Route>) {
   const count = r.lanes ?? 2

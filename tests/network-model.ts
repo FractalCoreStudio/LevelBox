@@ -47,7 +47,7 @@ for (const result of [network(road, bridge), network(bridge, road)]) {
 assert.equal(edgeWidth(road, 1), 12.5)
 const ramp = route('rail', 0, 55, 90, 90, { base: 'slope', endHeight: 9 })
 const t = roadProfile(m, ramp)
-assert.equal(t.at(-1)!.y - t[0].y, 9)
+assert(Math.abs(t.at(-1)!.y-t[0].y-9)<1e-8)
 const j = join(road, tee)
 const bays = parkingBays(road, roadProfile(m, road), j)
 assert(bays.length > 20)
@@ -85,7 +85,8 @@ for (const socket of packet.Sockets) {
   }
 }
 assert(packet.Sockets.some((s) => s.Slot === 'parkingBay'))
-assert(packet.Routes[5].Points.at(-1)!.Z === 2200)
+// 12 m terrain + 0.58 m ballast + 9 m end offset. Export is in centimetres.
+assert(Math.abs(packet.Routes[5].Points.at(-1)!.Z-2158)<1e-6)
 for (const layer of packet.Surfaces) {
   const buf = Buffer.from(layer.Buffer, 'base64')
   assert(buf.length > 0 && buf.length % 48 === 0)

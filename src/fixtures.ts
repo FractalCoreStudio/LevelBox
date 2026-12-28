@@ -13,7 +13,11 @@ export function lampAngle(m:Project,p:Point,fallback=0){
   return angle
 }
 export function faceLamps(m:Project){
-  for(const o of m.objects)if(o.kind==='lamp')o.angle=lampAngle(m,o,o.angle)
+  for(const o of m.objects)if(o.kind==='lamp'){
+    const offset=o.yawOffset??0
+    const a=lampAngle(m,o,o.angle-offset)+offset
+    o.angle=Math.atan2(Math.sin(a),Math.cos(a))
+  }
 }
 export const power=(hour:number)=>1-clamp(Math.sin((hour-6)*Math.PI/12)*2.7+.23)
 export function lightData(m:Project,lights:Fixture[]){

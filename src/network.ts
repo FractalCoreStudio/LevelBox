@@ -6,6 +6,7 @@ import {
   type Project,
   height,
   lerp,
+  clamp,
   dist,
   samplePath,
   edgeWidth,
@@ -42,7 +43,7 @@ export function roadProfile(m: Project, r: Route): Track {
   for (const node of track) {
     const u = node.length / (last.length || 1)
     if (r.kind === 'tunnel') node.y = lerp(portalY(m, first), portalY(m, last), u)
-    else if (r.kind === 'pier') node.y = Math.max(first.ground + 1, node.ground + 0.7, 4)
+    else if (r.kind === 'pier') node.y = r.deck!==undefined ? Math.max(r.deck,node.ground+.45) : Math.max(node.ground + .23, 1.15)
   }
   if (trackRoute) {
     // Filter the *orientation* over a physical distance, retaining spline
@@ -100,6 +101,16 @@ export function shift(p: Node3, u: number): Node3 {
 export const isBridge = (r: Route, p: Node3) =>
   r.kind === 'pier' || r.base === 'bridge' || (!!p.bridge && (!r.base || r.base === 'auto'))
 
+export function crossingApproach(m: Project, r: Route, t: Track, d: number) {
+  if ([d - 1.4, d, d + 1.4].some(at => isBridge(r, atDistance(t, at)))) return false
+  const p = atDistance(t, d)
+  return [-1, 1].every(side => {
+    const q = shift(p, side * (edgeWidth(r, side) + 2.4))
+    const ground = height(m, q.x, q.z)
+    return ground > .25 && p.y - ground < 1.8
+  })
+}
+
 export type ClearSpan = { at: number; radius: number }
 // A grade-separated crossing reserves a span for the lower route instead of adding a node.
 export function analyzeNetwork(tracks: Map<Route, Track>, scale: number) {
@@ -137,19 +148,21 @@ export function analyzeNetwork(tracks: Map<Route, Track>, scale: number) {
               det = cross(v, w)
             let f: number, g: number
             if (Math.abs(det) < 1e-7) {
-              // A straight continuation has no line intersection determinant.
-              // Join only touching endpoints with opposite outgoing tangents.
               if (route.kind !== other.route.kind) continue
               f = a === t[0] ? 0 : b === t.at(-1) ? 1 : -1
               const ot = tracks.get(other.route)!
               g = other.a === ot[0] ? 0 : other.b === ot.at(-1) ? 1 : -1
-              if (
-                f < 0 ||
-                g < 0 ||
-                dist(f ? b : a, g ? other.b : other.a) > 0.001 ||
-                (v.x * w.x + v.z * w.z) * (f === g ? 1 : -1) >= 0
-              )
-                continue
+              const dot = (p: Point, q: Point) => p.x * q.x + p.z * q.z
+              const ab = f === 0 ? a : b, cd = g === 0 ? other.a : other.b
+              if (f >= 0 && g >= 0 && dist(ab, cd) < .001 && dot(v, w) * (f === g ? 1 : -1) < 0) {
+                // A straight continuation meets at the two endpoints.
+              } else if (route.kind === 'rail' && route.branch && f >= 0 && dist(a, b) > .001 && dot(w, w) > .001) {
+                g = dot(minus(ab, other.a), w) / dot(w, w)
+                if (Math.abs(cross(minus(ab, other.a), w)) > .001 * Math.sqrt(dot(w, w))) continue
+              } else if (other.route.kind === 'rail' && other.route.branch && g >= 0 && dist(other.a, other.b) > .001 && dot(v, v) > .001) {
+                f = dot(minus(cd, a), v) / dot(v, v)
+                if (Math.abs(cross(minus(cd, a), v)) > .001 * Math.sqrt(dot(v, v))) continue
+              } else continue
             } else {
               f = cross(gap, w) / det
               g = cross(gap, v) / det
@@ -166,7 +179,8 @@ export function analyzeNetwork(tracks: Map<Route, Track>, scale: number) {
             const raised = Math.abs(lift(route, links[0].at) - lift(other.route, links[1].at)) > 1.8
             if (
               Math.abs(ha - hb) * scale > 1.8 &&
-              (raised || route.base === 'bridge' || other.route.base === 'bridge')
+              (raised || isBridge(route, atDistance(t, links[0].at)) ||
+                isBridge(other.route, atDistance(tracks.get(other.route)!, links[1].at)))
             ) {
               if (Math.abs(det) < 1e-7) continue
               const upper = links[ha > hb ? 0 : 1]
@@ -174,7 +188,7 @@ export function analyzeNetwork(tracks: Map<Route, Track>, scale: number) {
               const sin = Math.abs(det) / (dist(a, b) * dist(other.a, other.b))
               const cos = Math.sqrt(Math.max(0, 1 - sin * sin))
               const margin = Math.max(edgeWidth(lower, -1), edgeWidth(lower, 1)) + 2.5
-              const radius = (margin + 0.33 * upper.route.w * cos) / sin
+              const radius = (margin + 0.33 * upper.route.w * cos) / Math.max(sin, .1)
               const reserved = clearances.get(upper.route) ?? []
               const prev = reserved.find((s) => Math.abs(s.at - upper.at) < 0.01)
               if (prev) prev.radius = Math.max(prev.radius, radius)
@@ -197,6 +211,25 @@ export function analyzeNetwork(tracks: Map<Route, Track>, scale: number) {
           bucket.push(span)
           grid.set(key, bucket)
         }
+    }
+  }
+  // A spline can follow the existing tangent before peeling away. Merge the
+  // line only at its endpoint, even if the overlap also produced intersections.
+  for (const node of [...nodes]) {
+    if (node.links.length !== 2) continue
+    const branch = node.links.find(({ route, at }) => route.kind === 'rail' && route.branch &&
+      Math.min(at, tracks.get(route)!.at(-1)!.length - at) < .1)
+    if (!branch) continue
+    const other = node.links.find(l => l !== branch)!
+    if (other.route.kind !== 'rail') continue
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      const overlap = nodes[i]
+      if (overlap === node || overlap.links.length !== 2) continue
+      const link = overlap.links.find(l => l.route === branch.route)
+      const host = overlap.links.find(l => l.route === other.route)
+      if (!link || !host || Math.abs(link.at - branch.at) > 30 || Math.abs(host.at - other.at) > 30) continue
+      const a = atDistance(tracks.get(link.route)!, link.at), b = atDistance(tracks.get(host.route)!, host.at)
+      if (Math.abs(Math.cos(a.angle - b.angle)) >= .97) nodes.splice(i, 1)
     }
   }
   for (const node of nodes) {
@@ -227,6 +260,24 @@ export function analyzeNetwork(tracks: Map<Route, Track>, scale: number) {
               : 'fork'
   }
   approachGrades(tracks, nodes)
+  for(const [pier,t] of tracks)if(pier.kind==='pier'&&!pier.harbor){
+    for(const end of [t[0],t.at(-1)!]){
+      let best=2, y=end.y
+      for(const [road,line] of tracks)if(road.kind==='road')for(const q of line){
+        if (isBridge(road, q) || Math.abs(q.y - end.y) > 1.8) continue
+        for(const side of [-1,1]){
+          const d=dist(shift(q,side*(edgeWidth(road,side)+.62)),end)
+          if(d<best){best=d;y=q.y+.19}
+        }
+      }
+      if(best===2)continue
+      const run=Math.min(.48*t.at(-1)!.length,Math.max(7,Math.abs(y-t[Math.floor(t.length/2)].y)*5))
+      for(const p of t){
+        const f=Math.min(1,Math.abs(p.length-end.length)/run)
+        p.y=lerp(y,p.y,f*f*(3-2*f))
+      }
+    }
+  }
   // Split precisely at the sidewalk seams, keeping splines and chainages intact.
   for (const node of nodes)
     for (const { route, at } of node.links) {
@@ -250,6 +301,7 @@ export function parkingBays(r: Route, t: Track, joints: Junction[]) {
       if (joints.some((j) => j.links.some((l) => l.route === r && Math.abs(l.at - d) < j.radius + 5)))
         continue
       const base = atDistance(t, d)
+      if (isBridge(r, base)) continue
       const p = shift(base, side * (r.w / 2 + 3.75))
       const divider = shift(atDistance(t, d + spacing / 2), side * (r.w / 2 + 3.75))
       divider.angle += side * angle

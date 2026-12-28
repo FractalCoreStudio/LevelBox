@@ -1,14 +1,15 @@
-# Level Box Studio für Unreal Engine 5.9
+# Level Box Studio · UE 5.9 · 0.12 Preview
 
-Interne Ausgabe 0.11. Kopiere die Ordner Content, Plugins und LevelBox aus diesem Verzeichnis neben die .uproject deines UE-5.9-Projekts. Aktiviere Level Box Studio, Python Editor Script Plugin, Editor Scripting Utilities, PCG und Procedural Mesh Component. Für Generator und Studio sind Node.js ab 20 im PATH und ein WebGL-fähiger Browser vorgesehen.
+[Bedienung, Änderungen und Prüfstand](LevelBox/STUDIO_UPDATE_DE.md) · [Installation](LevelBox/README_DE.md) · [Unreal-Implementierungsplan](LevelBox/UNREAL_IMPLEMENTIERUNGSPLAN_DE.md)
 
-1. Im Editor **Werkzeuge → Level Box | Generator & Werkzeuge** öffnen.
-2. Rechts die Vorschau prüfen und **Neues Level**, **Im Level** oder **Ersetzen** wählen.
-3. Über **Studio öffnen** den Entwurf im Browser bearbeiten. **An Unreal senden** übernimmt ihn in die Vorschau. Die Platzierung erfolgt im Editor.
-4. Zum Einstieg die Beispielkarte /Game/LevelBox/Maps/L_LB_Harbour oder ein neues leeres Level verwenden. Eine .levelbox.ue.json lässt sich am Karten-Actor im Feld Source File auswählen. Danach **Werkzeuge → Level Box | Import / Reimport** aufrufen.
+Diese interne Windows-Vorschau enthält das Editor-Plugin, Projektinhalte und den Generator. Vorhandene Projekte vor dem Zusammenführen sichern. Für einen unabhängigen Test zuerst ein separates UE-5.9-Projekt verwenden.
 
-Bei fehlendem Menü prüfe, ob das Editor-Plugin und Python-Startskripte aktiviert sind. Alternativ kannst du das Skript Plugins/LevelBoxStudio/Content/Python/init_unreal.py im Editor ausführen.
+1. Content, Plugins und LevelBox neben die .uproject kopieren. Die Unreal-Inhalte unter /Game/LevelBox belassen. Node.js ab 20 im PATH bereitstellen.
+2. Level Box Studio, Python Editor Script Plugin, Editor Scripting Utilities, Web Browser Widget, PCG und Procedural Mesh Component aktivieren. Den Editor neu starten.
+3. **Werkzeuge → Level Box Studio öffnen**. Im andockbaren Tab eine Karte gestalten und **An Unreal senden** drücken. Die Werkzeuge laufen in Unreal.
+4. **Vorschau im Level** zeigt den Umriss und die Routen. Danach **Im Level platzieren**, **Karte aktualisieren** oder **Neues Level erstellen** wählen. Eigene Meshes und Materialien können am Karten-Actor zugewiesen werden.
+5. Als Beispiel enthält das Paket /Game/LevelBox/Maps/L_LB_Harbour. Weitere Entwürfe liegen unter LevelBox/Examples.
 
-Die Werkzeuge für Straßen, Flüsse, Stege, Quests und Kacheln werden im Studio bedient. Unreal importiert die resultierende Geometrie und erzeugt beim Import die exportierten Laternen. Über **Werkzeuge → Laternen** lässt sich deren Intensität im Editor umschalten. Native Quest- und Verkehrssimulation bleiben Teil des jeweiligen Spielprojekts.
+**Hinweis zu Strg+Z nach einer Aktualisierung** · Falls Flächen fehlen, im Studio **Geometrie wiederherstellen** oder die zurückgeholte Karte mit **Werkzeuge → Level Box | Import / Reimport** erneut aufbauen. Erst danach das Level speichern.
 
-Vor der Fab-Freigabe stehen Installations-, Cook- und Lasttests in unabhängigen Projekten aus. Bereits vorhandene Editorprojekte vor dem Zusammenführen sichern.
+Die Abnahme für Fab, Installation in Fremdprojekten, Cook und Packaging steht aus.

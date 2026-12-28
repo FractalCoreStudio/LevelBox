@@ -81,12 +81,13 @@ export function reconcilePeople(m: Project) {
 export type WalkPoint = Point & { y: number }
 export type Trip = { home?: WalkPoint; goal?: WalkPoint; path: WalkPoint[]; length: number; issue: string }
 const unit=2
-const cell=(x:number)=>clamp(Math.round((x+500)/unit),0,500)
-const coord=(i:number)=>i*unit-500
-
 // One navigation raster per built world. Roadside paths and bridge decks
 // use their final network elevation, with blocked cells for water and lots.
 export class WalkMap {
+  private north:number
+  private rows:number
+  private zCell=(z:number)=>clamp(Math.round((z-this.north)/unit),0,this.rows-1)
+  private zCoord=(i:number)=>i*unit+this.north
   private cols:number
   private count:number
   private offset:number
@@ -105,23 +106,25 @@ export class WalkMap {
     private access: Access = walkAccess(m, tracks, junctions),
   ) {
     this.offset=boundsOf(m).min
-    const n=this.cols=500*boundsOf(m).count+1
-    this.count=n*501
+    this.north=boundsOf(m).north
+    const n=this.cols=500*boundsOf(m).cols+1
+    this.rows=500*boundsOf(m).rows+1
+    this.count=n*this.rows
     this.steps=[1,-1,n,-n,n+1,n-1,-n+1,-n-1]
     this.floor=new Float32Array(this.count)
     this.cost=new Float32Array(this.count)
     this.stairs=new Uint8Array(this.count)
     this.components=new Int32Array(this.count)
     for (let i = 0; i < this.count; i++) {
-      const y = (this.floor[i] = height(m, this.xCoord(i % this.cols), coord(Math.floor(i / this.cols))))
+      const y = (this.floor[i] = height(m, this.xCoord(i % this.cols), this.zCoord(Math.floor(i / this.cols))))
       this.cost[i] = 0
     }
     const paint = (p: Point, r: number, draw: (i: number, x: number, z: number) => void) => {
       const x0 = this.xCell(p.x - r),
         x1 = this.xCell(p.x + r),
-        z0 = cell(p.z - r),
-        z1 = cell(p.z + r)
-      for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) draw(z * this.cols + x, this.xCoord(x), coord(z))
+        z0 = this.zCell(p.z - r),
+        z1 = this.zCell(p.z + r)
+      for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) draw(z * this.cols + x, this.xCoord(x), this.zCoord(z))
     }
     for (const { a, b, width, stairs, crossing } of access.spans) {
       const dx = b.x - a.x,
@@ -149,7 +152,7 @@ export class WalkMap {
     }
   }
   point(i: number): WalkPoint {
-    return { x: this.xCoord(i % this.cols), z: coord(Math.floor(i / this.cols)), y: this.floor[i] }
+    return { x: this.xCoord(i % this.cols), z: this.zCoord(Math.floor(i / this.cols)), y: this.floor[i] }
   }
   private entrance(o: Item) {
     const q = this.access.doors.get(o)?.link
@@ -157,10 +160,10 @@ export class WalkMap {
     const { x, z } = q
     let id = -1,
       best = 2.4
-    for (let j = cell(z - 3); j <= cell(z + 3); j++)
+    for (let j = this.zCell(z - 3); j <= this.zCell(z + 3); j++)
       for (let k = this.xCell(x - 3); k <= this.xCell(x + 3); k++) {
         const i = j * this.cols + k
-        const d = Math.hypot(this.xCoord(k) - x, coord(j) - z)
+        const d = Math.hypot(this.xCoord(k) - x, this.zCoord(j) - z)
         if (this.cost[i] && d < best && Math.abs(q.y - this.floor[i]) < 1.8) {
           best = d
           id = i

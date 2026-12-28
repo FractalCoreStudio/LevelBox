@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { type Project, type Route, clamp } from './model'
 import type { build } from './geometry'
-export type Look = 'land' | 'white' | 'contour' | 'heat'
+export type Look = 'land' | 'white' | 'contour' | 'heat' | 'shaded'
 const cache = new Map<string, Promise<T.Texture>>()
 export function texture(m: Project, id: string) {
   const src = m.images?.[id.split('_')[1]]
@@ -73,12 +73,49 @@ export function styleWorld(
       water = mesh.name === 'water',
       forest = mesh.name === 'forest'
     const color = (mesh.userData.original ??= g.getAttribute('color'))
+    const ranges = world.ownership.get(mesh) ?? []
+    const useLotColors = look === 'contour' && mesh.name === 'buildings' && ranges.some(({ entity }) => entity.kind === 'parking')
     if (look === 'heat' && road) g.setAttribute('color', showTraffic(world, mesh))
     else g.setAttribute('color', color)
-    mat.vertexColors = look === 'land' || (look === 'heat' && road)
+    if (useLotColors) {
+      const data = new Float32Array(color.count * 3)
+      const neutral = new T.Color(0xf0e8d9)
+      let start = 0
+      for (const { entity, end } of ranges) {
+        for (let i = start; i < end * 3; i++) {
+          if (entity.kind === 'parking') data.set([color.getX(i), color.getY(i), color.getZ(i)], i * 3)
+          else neutral.toArray(data, i * 3)
+        }
+        start = end * 3
+      }
+      g.setAttribute('color', new T.BufferAttribute(data, 3))
+    }
+    if(look==='shaded' && !(mesh instanceof T.InstancedMesh) && !terrain && !water) {
+      const data=new Float32Array(color.count*3)
+      const palette:Record<string,number>={road:0x626262,rail:0x33404b,pier:0xe5c09b,foot:0xbcbcbc,bike:0x939393,
+        field:0xa0bc63,meadow:0x73be79,hedge:0x398663,tree:0x3e9565,parking:0xa5abb3,stop:0xf0b375,
+        station:0xf7f8ff,house:0xfffefa,tower:0xf5f8ff,shop:0xf9f1e7,plaza:0xd5d9de,lamp:0xffdd85,rock:0xb6b5ad}
+      let start=0
+      for(const {entity,end} of ranges){
+        const c=new T.Color(mesh.name==='paths' ? (entity.kind==='bike'?0x939393:0xbcbcbc) : 'shape' in entity && entity.shape ? (entity.shape==='pond'?0x479fce:0x72aa66) : palette[entity.kind]??0xf6f5f2)
+        for(let i=start;i<end*3;i++){
+          if(entity.kind==='parking') {
+            data.set([color.getX(i),color.getY(i),color.getZ(i)],i*3)
+            continue
+          }
+          const shade=entity.kind==='rail'?.65+color.getX(i)*1.8:1
+          data[i*3]=c.r*shade;data[i*3+1]=c.g*shade;data[i*3+2]=c.b*shade
+        }
+        start=end*3
+      }
+      for(let i=start;i<color.count;i++)data.set([.65,.63,.57],i*3)
+      g.setAttribute('color',new T.BufferAttribute(data,3))
+    }
+    mat.vertexColors = useLotColors || (look==='shaded' && !(mesh instanceof T.InstancedMesh) && !terrain && !water) || (look!=='shaded' && mesh.name==='rail') || look === 'land' || (look === 'contour' && (road || mesh.name==='paths' || mesh.name==='harbor')) || (look === 'heat' && road)
     mat.color.setHex(
       mat.vertexColors
         ? 0xffffff
+        : look==='shaded' ? (terrain?0xabc89e:water?0x479fce:forest?0x39835c:0xf8f8f6)
         : look === 'heat'
           ? water
             ? 0x20384a
@@ -89,7 +126,8 @@ export function styleWorld(
             ? water
               ? 0x9aafb9
               : road
-                ? 0x959b9e
+                ? 0x767676
+                : mesh.name==='paths' ? 0xbfbfbf
                 : terrain
                   ? 0xd4d3ce
                   : forest
@@ -167,7 +205,7 @@ export function styleWorld(
         body = `
        float ht=lb_coord.y*${m.settings.size / 10000};
        float distLine=abs(fract(ht+.5)-.5);
-       float edge=1.-smoothstep(.0,max(.013,fwidth(ht)*1.12),distLine);
+       float edge=(1.-smoothstep(.0,max(.013,fwidth(ht)*1.12),distLine))*smoothstep(.00001,.001,fwidth(ht));
        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.69,.49,.3),smoothstep(20.,195.,lb_coord.y));
        diffuseColor.rgb*=1.-edge*.56;`
       if (look === 'land' && terrain)

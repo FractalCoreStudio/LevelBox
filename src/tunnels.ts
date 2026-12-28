@@ -15,7 +15,24 @@ export function arch(width: number, extra = 0) {
   p.push([half, -0.28])
   return p
 }
-export const portalY = (m: Project, p: Point) => Math.max(0, height(m, p.x, p.z)) + 1
+export const portalY = (m: Project, p: Point) => Math.max(0, height(m, p.x, p.z)) + .2
+export const boreMinimum=(v:Partial<Route>)=>
+  (v.interior==='rail'?6+5*((v.boreTracks??1)-1):8)+(v.tunnelWays==='both'?6:v.tunnelWays&&v.tunnelWays!=='none'?3:0)+2
+// One cross-section drives sleepers, rolling stock and the ride camera.
+export function boreRailSpan(r:Partial<Route>){
+  const half=(r.w??16)*.5
+  const left=-half+(r.tunnelWays==='both'||r.tunnelWays==='foot'?3.5:1)
+  const right=half-(r.tunnelWays==='both'||r.tunnelWays==='bike'?3.5:1)
+  const count=r.boreTracks??clamp(Math.floor((right-left)/5),1,4)
+  return {count,pitch:Math.min(5.5,(right-left)/count),center:(left+right)*.5}
+}
+export function daylightRuns(length:number){
+  const count=Math.floor(length/42)
+  return Array.from({length:count},(_,i)=>{
+    const d=(i+1)*length/(count+1)
+    return [d-5,d+5]
+  })
+}
 export const tunnelIssue = (m: Project, r: Route) => {
   const a = r.points[0],
     b = r.points.at(-1)!
@@ -38,7 +55,7 @@ export function cuts(m: Project) {
     const total = r.points.reduce((n, p, i) => (i ? n + dist(p, r.points[i - 1]) : 0), 0)
     if (!total) continue
     const grade = (portalY(m, b) - portalY(m, a)) / total
-    let y = portalY(m, a)
+    let y = portalY(m, a),distance=0
     for (let i = 1; i < r.points.length; i++) {
       const start = r.points[i - 1],
         end = r.points[i],
@@ -52,6 +69,18 @@ export function cuts(m: Project) {
       const above = (p: V) => p[1] - base - grade * along(p)
       y += len * grade
       const planes: Plane[] = [along, (p) => len - along(p), (p) => above(p) + 0.14]
+      if(r.openCuts){
+        // Daylight slots remove terrain above the bore only over the open sections.
+        const travelled=distance;distance+=len
+        const reach=r.w*.51
+        for(const [a,b] of daylightRuns(total)){
+          const from=a-travelled,to=b-travelled
+          if(to<=0||from>=len)continue
+          list.push({planes:[...planes,p=>along(p)-from,p=>to-along(p),p=>reach-lateral(p),p=>reach+lateral(p)],
+            minX:Math.min(start.x,end.x)-reach,maxX:Math.max(start.x,end.x)+reach,
+            minZ:Math.min(start.z,end.z)-reach,maxZ:Math.max(start.z,end.z)+reach})
+        }
+      }
       const section = arch(r.w)
       for (let j = 1; j < section.length; j++) {
         const [u, h] = section[j - 1],

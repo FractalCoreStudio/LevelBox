@@ -1,4 +1,4 @@
-import { boundsOf } from './model'
+import { onMap } from './model'
 import { bands, corners, sideGap } from './edges'
 import {
   type Item,
@@ -7,12 +7,11 @@ import {
   type Route,
   clamp,
   dist,
-  hasParking,
   height,
   lerp,
   nearest,
 } from './model'
-import { type Junction, type Track, shift, atDistance } from './network'
+import { type Junction, type Track, shift, atDistance, isBridge, crossingApproach } from './network'
 import { pathProfile } from './paths'
 import { footprint, isBuilding } from './planning'
 
@@ -24,6 +23,7 @@ export type WalkSpan = {
   route: Route
   crossing?: boolean
   stairs?: boolean
+  elevated?: boolean
 }
 export type Entrance = {
   door: GroundPoint
@@ -46,7 +46,7 @@ function entry(m: Project, o: Item, face: keyof typeof wallAngles, percent = o.d
   const offset = ((percent / 100) * (side ? o.d : o.w)) / 2
   const depth = (side ? o.w : o.d) / 2
   const y =
-    height(m, o.x, o.z) + (o.offset ?? 0) + (['stop', 'station', 'plaza'].includes(o.kind) ? 1.05 : 0.63)
+    height(m, o.x, o.z) + (o.offset ?? 0) + (['stop', 'station', 'plaza'].includes(o.kind) ? 1.05 : facade(o)?.22:.63)
   const door = { x: o.x + dx * depth + dz * offset, z: o.z + dz * depth - dx * offset, y }
   return { door, angle, face, offset: percent, step: { x: door.x + dx, z: door.z + dz, y }, length: 0 }
 }
@@ -56,12 +56,13 @@ export function walkAccess(
   tracks: Map<Route, Track>,
   junctions: Junction[],
   graded = m,
+  paths?: Map<Route, ReturnType<typeof pathProfile>['profile']>,
 ): Access {
   const doors = new Map<Item, Entrance>(),
     spans: WalkSpan[] = []
   for (const route of m.routes) {
     if (route.kind === 'foot' || route.kind === 'pier') {
-      const path = route.kind === 'foot' ? pathProfile(m, route).profile : tracks.get(route)!
+      const path = route.kind === 'foot' ? paths?.get(route) ?? pathProfile(graded, route).profile : tracks.get(route)!
       for (let j = 1; j < path.length; j++) {
         const a = path[j - 1],
           b = path[j]
@@ -80,7 +81,7 @@ export function walkAccess(
       const points = t.map((p) => ({ ...shift(p, u), y: p.y + 0.18 }))
       for (let i = 1; i < t.length; i++) {
         if (nodes.some((j) => sideGap(j, route, t[i - 1], t[i], side))) continue
-        spans.push({ a: points[i - 1], b: points[i], width: 3, route })
+        spans.push({ a: points[i - 1], b: points[i], width: 3, route, elevated: isBridge(route, t[i - 1]) || isBridge(route, t[i]) })
       }
     }
     if (route.kind === 'rail' || route.crosswalk === false || offsets.length < 2) continue
@@ -89,7 +90,7 @@ export function walkAccess(
       const l = j.links.find((l) => l.route === route)!
       for (const sign of [-1, 1]) {
         const d = l.at + sign * (j.radius + 1.6)
-        if (d < 1.6 || d > t.at(-1)!.length - 1.6) continue
+        if (d < 1.6 || d > t.at(-1)!.length - 1.6 || !crossingApproach(graded, route, t, d)) continue
         const base = atDistance(t, d)
         base.y += 0.18
         spans.push({
@@ -114,23 +115,24 @@ export function walkAccess(
   const lots = m.objects.filter(isBuilding)
   const roads = m.routes.filter((r) => r.kind === 'road' || r.kind === 'rail')
   for (const o of lots) {
-    const limit = 32 + Math.hypot(o.w, o.d) / 2
+    if (o.kind === 'parking') continue
+    const limit = (o.kind==='station'?65:42) + Math.hypot(o.w, o.d) / 2
     const nearby = spans.filter(
-      (s) => !s.crossing && Math.abs(o.x - s.a.x) < limit && Math.abs(o.z - s.a.z) < limit,
+      (s) => !s.crossing && !s.elevated && Math.abs(o.x - s.a.x) < limit && Math.abs(o.z - s.a.z) < limit,
     )
     const obstacles = lots.filter((t) => t !== o && dist(o, t) < limit + Math.hypot(t.w, t.d) / 2)
     const avoid = roads.filter((r) => nearest(o, r).d < limit + r.w / 2)
     const choices =
       o.face && o.face !== 'auto' ? [o.face] : (Object.keys(wallAngles) as (keyof typeof wallAngles)[])
     let best = Infinity,
-      chosen = entry(m, o, choices[0])
+      chosen = entry(facade(o)?graded:m, o, choices[0])
     // Keep centred entrances where possible. If the centre is obstructed,
     // try other positions on the facade unless the user pinned the door.
     const offsets = o.doorOffset === undefined ? [0, -35, 35, -65, 65] : [o.doorOffset]
     for (const offset of offsets) {
       if (offset !== 0 && chosen.link && chosen.offset === 0) break
       for (const f of choices) {
-        const door = entry(m, o, f, offset),
+        const door = entry(facade(o)?graded:m, o, f, offset),
           p = door.step
         for (const s of nearby) {
           const { a, b } = s,
@@ -143,7 +145,7 @@ export function walkAccess(
             len +
             (f === 'front' ? 0 : 1.75) +
             ((o.source || o.attached) && s.route.id !== (o.source ?? o.attached) ? 6 : 0)
-          if (score >= best || len > 26 || Math.abs(link.y - p.y) > 0.75 + len * 0.34) continue
+          if (score >= best || len > (o.kind==='station'?56:36) || Math.abs(link.y - p.y) > 0.75 + len * 0.34) continue
           const outward = -(link.x - p.x) * Math.sin(door.angle) + (link.z - p.z) * Math.cos(door.angle)
           if (outward < len * 0.28) continue
           let valid = true
@@ -154,7 +156,7 @@ export function walkAccess(
               q = { x, z },
               h = Math.min(height(m, x, z), height(graded, x, z))
             if (
-              x<boundsOf(m).min || x>boundsOf(m).max || Math.abs(z)>500 ||
+              !onMap(m,x,z) ||
               h < 0.1 ||
               h > lerp(p.y, link.y, i / n) + 0.12 ||
               obstacles.some((lot) => footprint(lot, q, 0.95)) ||

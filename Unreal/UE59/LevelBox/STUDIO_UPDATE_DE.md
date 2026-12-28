@@ -1,0 +1,48 @@
+# Level Box Studio · 0.12 Preview
+
+Diese interne Version ist für UE 5.9 unter Windows und den Offline-Editor gebaut. Für die Abnahme zuerst eine neue Karte oder eine Kopie verwenden. Den ursprünglichen Zwischenstand für den Vergleich aufbewahren. Seine lokale Speicherung ist getrennt. Um einen Entwurf daraus zu übernehmen, im Zwischenstand die Projektdatei speichern und im Studio über das Kartenmenü öffnen.
+
+## In Unreal loslegen
+
+1. Im aktualisierten Projekt den Unreal-Editor einmal neu starten. Optional einen vorhandenen Level-Box-Karten-Actor auswählen.
+2. **Werkzeuge → Level Box Studio öffnen**. Das andockbare Studio enthält die 2D- und 3D-Werkzeuge. Die Oberfläche läuft im eingebetteten WebBrowserWidget. Der lokale Generator benötigt Node.js ab 20 im PATH.
+3. Die Bearbeitung abschließen und **An Unreal senden** drücken. Die Sicherung eines Entwurfs allein verändert das Level nicht. Nach erfolgreicher Berechnung zeigt **Vorschau im Level** die Umrisse und Routen für zwölf Sekunden im Viewport.
+4. **Im Level platzieren** legt eine zusätzliche Karte an. **Karte aktualisieren** bearbeitet nach Bestätigung das gebundene Ziel. **Neues Level erstellen** legt eine eigene Leveldatei an. Einen neuen Levelwechsel erst nach dem Sichern der bisherigen Arbeit starten.
+5. Die Datei *.levelbox.json* behält die bearbeitbaren Objekte und Kurven. *.levelbox.ue.json* ist das Baupaket für den Import. Im Tab landen Dateien unter **Exportordner**. **Entwurf wiederherstellen** erscheint, wenn für dieselbe Quelle und gegebenenfalls denselben Actor eine neuere lokale Entwurfssicherung verfügbar ist. Die Sitzungen liegen unter Saved/LevelBox/Studio.
+
+### Wichtig beim Rückgängigmachen in UE 5.9
+
+Beim Ersetzen einer vorhandenen Karte konnte Strg+Z im Unreal-Viewport die Quelle und die Actors wiederherstellen, während die prozeduralen Flächen unsichtbar blieben. In diesem Fall **Geometrie wiederherstellen** im Studio wählen. Bei geschlossenem Studio die zurückgeholte Karte auswählen und **Werkzeuge → Level Box | Import / Reimport** aufrufen. Vor dem Speichern die sichtbare Geometrie prüfen. Die ursprüngliche gespeicherte Quelle dafür behalten. Rückgängig im Studio betrifft den Kartenentwurf.
+
+## Änderungen und Prüfpunkte
+
+| Arbeitsbereich | Bedienung und erwartetes Ergebnis |
+| --- | --- |
+| Straßen | Unter Straßen die türkise Raute ziehen. Die verbundenen Zufahrten folgen zusammen. Nach Auswahl und Heranzoomen formen die kleinen Quadrate jeden Arm separat. Die zusätzlichen Anker entstehen erst beim Ziehen. Brücken über einer Strecke bleiben getrennt. |
+| Profile | Fahrbahn und Bordstein nutzen gemeinsame Anschlusskanten, Sackgassen runde Enden. Niedrige Unterbauten und angepasste Bauflächen reduzieren Stufen am Hang. Parkflächen zeigen Asphalt und Markierungen. Topografie behält Straßenmarkierungen. |
+| Ausstattung | Unter Laternen und Ampeln die Grenzen eines Abschnitts in Prozent setzen. Signale an Kreuzungen sind Ausstattung. Die Ampeln steuern den Verkehr nicht. Nachts erscheinen Lampen mit Leuchteffekt. Lichtquellen gehen in den GLB- und UE-Export ein. |
+| Schiene | Am grünen Plus Haltepunkt, Bahnhof oder Mehrgleisig auswählen. Bei geeigneter Bestandsstation erscheint Bahnhof anbinden. Deaktivierte Optionen erklären die fehlenden Voraussetzungen beim Überfahren. Die Station bietet Zusatzgleise, weitere Linien, Zugänge, Stellplätze und Haltestellen. |
+| Gewässer und Inseln | Die Flussvorschau markiert Quelle, Reihenfolge und Ufer. Gegenüberliegende Tangenten drehen gemeinsam. Alt löst die Kopplung. Türkise Rauten ändern die Breite. Mit Strand die Küste bearbeiten. Inselentwürfe zeigen eine Vorschau und einen Haken zum Bestätigen. Der Hafen umfasst Stege und Wellenbrecher. |
+| Berge und Vegetation | Grundhöhe, Küstenbreite und Klippen im Generator wählen. Gebirge zeichnen, am Anker die Gipfelhöhe bearbeiten oder mit Shift den Verlauf verschieben. Wald und Wiesen besitzen geschlossene Kurven, Lichtungen sparen Teilflächen aus. Auch die Schließkante besitzt einen Einfügepunkt. |
+| Naturwege | Wegnetz verwendet Start, Zwischenziele und Ziel. Wald oder Gebäude können als Ziel dienen. Seed, Nebenwege und Bänke vor der Berechnung anpassen. Bézier erlaubt direktes Formen durch Ziehen. Nach dem Anlegen lassen sich Belag, Breite, Bänke und Kontrollpunkte separat ändern. Neu berechnen ersetzt die Gruppe einschließlich manueller Änderungen. |
+| Bauflächen | Unter Straßen einen eingeschlossenen Baublock anklicken und Park, Platz, Viertel oder See erzeugen. Unter Gebäude mit Bebauung freie Plätze an Straßen füllen oder eine neue Straße mit Gebäuden zeichnen. |
+| Tunnel | Straßen- oder Gleisprofil wählen, Geh- und Radwege zuschalten. Die Mindestbreite folgt dem Profil und der Zahl der Gleise. Ein bis vier Tunnelgleise sind mit der Zugsimulation verbunden. Die Anschlussgleise müssen am Portal auf gleicher Höhe und in passender Richtung enden. Offene Abschnitte schaffen Tageslicht. Ein Portal kann an eine nahe passende Trasse anschließen oder eine neue Kurve starten. |
+| Kacheln | Auf ein freies Plus klicken, bestehende Kachel zum Neuwürfeln überfahren oder per Rechtsklick Biom, Seed und Bebauung einstellen. Das Innere der gewählten Kachel wird neu erzeugt. Vor großen Änderungen eine Projektkopie speichern. |
+| Bedienung | Die Achsen des Gizmos skalieren getrennt, der Mittelpunkt proportional, der Ring dreht. Shift mit Mausrad dreht, Strg mit Mausrad skaliert. WASD bewegt horizontal, Q und E ändern im Freiflug die Höhe. Die Schnellleiste über der Ansicht enthält die Kurvenaktionen. |
+| Darstellung | Beide Whitebox-Ansichten verwenden dunklere Straßen und hellere Gehwege. Die fünf Ansichtsoptionen sind gleich groß. Die Farblegende über der Karte entfällt. |
+| Testfahrten | Über das Personen-Symbol Gehen, Freiflug, Auto, Bus, Zug, Fahrrad oder Schiff wählen. Fahrten auf Strecken sind Kameratests. Das Schiff bewegt sich auf Wasser. Fahrzeugphysik und laufender Schiffsverkehr sind offen. |
+| Export | Gesamtkarte schreibt eine nordorientierte PNG über alle Kacheln mit 2048 Pixeln an der langen Seite. Für neue UE-Karten stehen detaillierte Gebäudeflächen zur Verfügung. Eigene Mesh-Zuordnungen und vorhandene Slots haben Vorrang. Bei sehr vielen Dreiecken fällt der Export für weitere Häuser auf Meshes zurück. |
+
+## Was geprüft ist
+
+- Der TypeScript-Check und fokussierte Modelltests decken Kreuzungen, Haltepunkte, Bahnhöfe, Weichen, Höhenverläufe, Kacheln, Landschaft, Wanderwege, Hafen, Beleuchtung und den Unreal-Datenaustausch ab.
+- Die UI-Tests mit isolierten Karten decken unter anderem die sechs letzten Rückmeldungen, das Ziehen einer gemeinsamen Kreuzung, Rückgängig, das Setzen eines mehrgleisigen Bahnhofs, manuelle Béziergriffe, Wald mit Lichtung und das automatische Wegenetz ab.
+- Eine bebaute Testkarte wurde über die lokale Studio-Verbindung gesichert, übertragen und als Projektdatei verglichen. Das ist eine eigene Prüfung neben dem Import kleinerer Karten in UE.
+- Der Test in UE 5.9 umfasste eingebettetes WebGL 2, Übernahme, Umrissvorschau, Platzierung, Abbruch, Aktualisierung, fremde Actors, eigene Meshes und die Wiederherstellung der Flächen nach Strg+Z. Kein Nutzerlevel wurde gespeichert.
+
+## Noch offen vor einer Freigabe
+
+- Neue Leveldatei anlegen, schließen, neu öffnen und in einem zweiten Projekt prüfen. Installation, Cook, Packaging, längere Sitzungen und große Karten messen. Die aktuelle Kombination aus Editor-Plugin, Projektinhalten und Node benötigt noch diese Abnahme.
+- Die Platzierung erzeugt prozedurale Flächen, Instanzen und editierbare Routen. Der native Viewport zeigt keine kontinuierliche bidirektionale Mesh-Vorschau. Native Landscape- und Water-Actors, vollständige PCG-Regeln, frei austauschbare Fassadenmodule sowie die Trennung von Runtime und Editor bleiben Entwicklungsschritte.
+- Die Spielsimulation des Editors wird nicht automatisch zur Unreal-Laufzeitlogik. Importierte Bilder brauchen eigene Unreal-Materialzuordnungen.
+- Für die geplante Unreal-Minimap sollen eine frei wählbare Weltbegrenzung und ein orthografischer Capture auch vorhandene Fremdgeometrie erfassen. Kachelbilder, Ursprung, Nordrichtung und Maßstab werden gemeinsam gespeichert. Ein UMG-Widget kann daraus Spielerposition und Marker berechnen. Abnahme mit einer fremden Map, gedrehten Actors, World Partition und einem Hin- und Rücktest von Kartenpixeln zu Weltkoordinaten.

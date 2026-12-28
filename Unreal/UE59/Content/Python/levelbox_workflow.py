@@ -1,12 +1,9 @@
 """Level Box Studio, safe map transitions and spline round trips."""
 from pathlib import Path
-import filecmp
 import json
 import os
-import re
 import shutil
 import subprocess
-import time
 import traceback
 import uuid
 import unreal as u
@@ -17,7 +14,6 @@ L=u.get_editor_subsystem(u.LevelEditorSubsystem)
 PROJECT=Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir()))
 SAVED=Path(u.Paths.convert_relative_path_to_full(u.Paths.project_saved_dir()))/'LevelBox'
 ENGINE=PROJECT/'LevelBox/Generator'
-sessions=[]
 transition=None
 V=u.Vector
 
@@ -28,45 +24,6 @@ def launch(name,folder):
     with (folder/'log.txt').open('wb') as log:
         return subprocess.Popen([node,str(ENGINE/name),str(folder)],cwd=ENGINE,
             stdin=subprocess.DEVNULL,stdout=log,stderr=log,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-
-
-def studio(source):
-    if not source.is_file():raise ValueError('Projektdatei fehlt.')
-    for s in sessions:
-        if s.get('version')==11 and s['source']==source and s['job'].poll() is None and s.get('url') and filecmp.cmp(source,s['folder']/'source.json',shallow=False):
-            u.SystemLibrary.launch_url(s['url'])
-            return
-    folder=SAVED/'Studio'/uuid.uuid4().hex
-    folder.mkdir(parents=True)
-    shutil.copyfile(source,folder/'source.json')
-    sessions.append(dict(version=11,job=launch('studio-bridge.cjs',folder),folder=folder,source=source,rev=0,start=time.monotonic()))
-
-
-def transfers(panel):
-    for s in sessions[:]:
-        folder=s['folder']
-        if s['job'].poll() is not None:
-            sessions.remove(s)
-            if 'url' not in s:raise ValueError('Studio nicht gestartet. Siehe '+str(folder/'log.txt'))
-            continue
-        if 'url' not in s:
-            path=folder/'url.txt'
-            if path.exists():
-                url=path.read_text().strip()
-                if not re.fullmatch(r'http://127\.0\.0\.1:[0-9]{1,5}/[a-f0-9-]{36}',url):raise ValueError('Ungültige Studio-Adresse.')
-                s['url']=url
-                u.SystemLibrary.launch_url(url)
-            elif time.monotonic()-s['start']>15:
-                (folder/'stop').touch()
-                raise ValueError('Studio reagiert nicht.')
-        rev=folder/'revision.txt'
-        if rev.exists() and not panel.job and not L.is_in_play_in_editor():
-            n=int(rev.read_text())
-            if n>s['rev']:
-                s['rev']=n
-                panel.start(folder/f'transfer-{n}.json')
-                if 'Projects' in s['source'].parts:panel.mode='replace'
-                return
 
 
 def owners():
@@ -117,6 +74,8 @@ def spline_edits():
              for i in range(spline.get_number_of_spline_points())]
         old=r.get('Controls',[])
         if len(old)==len(pts) and all(abs(p.x-q['X'])<.1 and abs(p.y-q['Y'])<.1 for p,q in zip(pts,old)):continue
+        if r.get('StationOwner'):
+            raise ValueError('Zusatzgleise werden vom Bahnhof erzeugt. Bitte im Studio am Bahnhof anpassen.')
         edits.append(dict(id=r['RouteId'],points=[dict(x=p.x/unit,z=p.y/unit) for p in pts]))
     if not supported:raise ValueError('Ältere Karte zuerst über das Originalprojekt aktualisieren.')
     if not edits:raise ValueError('Keine Änderungen in X/Y. Spline-Punkt verschieben, einfügen oder entfernen. Die Höhe folgt dem Gelände.')
@@ -148,7 +107,7 @@ def clean():
         raise ValueError('Vor dem Levelwechsel bitte alle Änderungen speichern. Das offene Level bleibt erhalten.')
 
 
-def switch(path=None,directory=None):
+def switch(path=None,directory=None,reopen_studio=False):
     global transition
     if transition is not None:raise ValueError('Levelwechsel läuft bereits.')
     clean()
@@ -187,6 +146,8 @@ def switch(path=None,directory=None):
         except Exception as exc:
             ui.resume=(str(exc),True)
             u.log_error('Level Box | '+traceback.format_exc())
-        finally:ui.show()
+        finally:
+            if reopen_studio:ui.open_studio()
+            else:ui.open_workbench()
     transition=u.register_slate_post_tick_callback(step)
     return path

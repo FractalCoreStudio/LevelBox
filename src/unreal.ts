@@ -1,5 +1,6 @@
+import {platforms,railCount} from './railway'
 import {lightData} from './fixtures'
-import { boundsOf } from './model'
+import { boundsOf, isPlot } from './model'
 import { WalkMap, type WalkPoint } from './people'
 import type { Mesh } from 'three'
 import { lanePlan } from './lanes'
@@ -9,13 +10,13 @@ import type { build } from './geometry'
 import { pathProfile } from './paths'
 
 // The UE importer reads triangle soup in cm (X,Y,Z up), float32 LE positions and linear RGBA8.
-function pack(mesh: Mesh, cm: number) {
+function pack(mesh: Mesh, cm: number, start = 0, end = mesh.geometry.getAttribute('position').count) {
   const pos = mesh.geometry.getAttribute('position'),
-    col = mesh.geometry.getAttribute('color')
-  const bytes = new Uint8Array(pos.count * 16),
+    col = mesh.userData.original ?? mesh.geometry.getAttribute('color')
+  const bytes = new Uint8Array((end-start) * 16),
     data = new DataView(bytes.buffer)
-  for (let i = 0; i < pos.count; i++) {
-    const k = i * 16
+  for (let i = start; i < end; i++) {
+    const k = (i-start) * 16
     data.setFloat32(k, pos.getX(i) * cm, true)
     data.setFloat32(k + 4, pos.getZ(i) * cm, true)
     data.setFloat32(k + 8, pos.getY(i) * cm, true)
@@ -29,7 +30,7 @@ function pack(mesh: Mesh, cm: number) {
     binary += String.fromCharCode(...bytes.subarray(i, i + 16384))
   const tex = mesh.geometry.getAttribute('uv')
   const UVs = tex
-    ? Array.from({ length: tex.count }, (_, i) => ({ X: tex.getX(i), Y: tex.getY(i) }))
+    ? Array.from({ length: end-start }, (_, i) => ({ X: tex.getX(start+i), Y: tex.getY(start+i) }))
     : undefined
   return { Layer: mesh.name, Buffer: btoa(binary), MaterialKey: mesh.userData.paint ?? mesh.name, UVs }
 }
@@ -84,7 +85,8 @@ export function unrealScene(m: Project, world: ReturnType<typeof build>) {
     }
   }
   for (const [i, o] of m.objects.entries()) {
-    const y = height(o.kind === 'tree' || o.kind==='lamp' ? world.graded : m, o.x, o.z) + (o.offset ?? 0)
+    if(isPlot(o.kind))continue
+    const y = height(['tree','lamp','bench','signpost','parking','house','shop','tower'].includes(o.kind)?world.graded:m, o.x, o.z) + (o.offset ?? 0)
     sockets.push(socket(o.kind, o.x, o.z, y, o.angle, 'Base', i, [o.w, o.d, o.h], [], o.style))
     const entry = world.access.doors.get(o)
     if (!entry) continue
@@ -138,7 +140,7 @@ export function unrealScene(m: Project, world: ReturnType<typeof build>) {
               length: 0,
             }
           })
-        : (world.tracks.get(r) ?? pathProfile(m, r).profile)
+        : (world.tracks.get(r) ?? world.paths.get(r) ?? pathProfile(m, r).profile)
     for (const name of ['Start', 'End']) {
       const v = name === 'Start' ? t[0] : t.at(-1)!
       sockets.push(
@@ -149,7 +151,7 @@ export function unrealScene(m: Project, world: ReturnType<typeof build>) {
       for (const bay of parkingBays(r, t, world.junctions))
         sockets.push(socket('parkingBay', bay.x, bay.z, bay.y + 0.18, bay.angle, 'Parking', i))
       const gap = (r.kind === 'road' ? 2800 : 4200) / cm
-      for (let d = gap / 2; d < t.at(-1)!.length; d += gap) {
+      if(r.kind==='rail')for (let d = gap / 2; d < t.at(-1)!.length; d += gap) {
         if (
           world.junctions.some((j) =>
             j.links.some((l) => l.route === r && Math.abs(l.at - d) < j.radius + 3),
@@ -158,19 +160,36 @@ export function unrealScene(m: Project, world: ReturnType<typeof build>) {
           continue
         const v = shift(atDistance(t, d), edgeWidth(r, 1) + 0.45)
         sockets.push(
-          socket(r.kind === 'road' ? 'streetlight' : 'catenary', v.x, v.z, v.y + 0.2, v.angle, 'Side', i),
+          socket('catenary', v.x, v.z, v.y + 0.2, v.angle, 'Side', i),
         )
       }
     }
+    if(r.lamps&&r.id)for(const f of world.lights){
+      if(f.id!==r.id)continue
+      const angle=f.angle-Math.PI
+      sockets.push(socket('streetlight',f.x-2.16*Math.sin(angle),f.z+2.16*Math.cos(angle),f.y-6.58,angle,'Side',i))
+    }
     return {
       RouteId: r.id ?? '',
+      ...(r.yard?{StationOwner:r.yard}:{}),
+      ...(r.accessFor?{AccessFor:r.accessFor}:{}),
+      ...(r.harbor?{HarborPart:r.harbor,DeckHeightCm:(r.deck??0)*cm}:{}),
       Region: r.region ?? m.settings.country ?? 'de',
       Traffic: r.traffic ?? 'right',
-      Limit: r.limit ?? 50,
+      Limit: r.limit ?? (r.kind==='rail'?80:50),
+      ...(r.kind==='rail'?{
+        TrainCars:r.cars??3,
+        Stations:platforms(m,r).map(({o,f,lane})=>({
+          ObjectId:o.id,Label:o.label??'',Track:lane+1,
+          DistanceCm:f*t.at(-1)!.length*cm,DwellSeconds:o.dwell??8,
+        }))
+      }:{}),
       Marking: r.line ?? 'dash',
       Crosswalk: r.crosswalk !== false,
       Arrows: r.arrows !== false,
-      Lamps: !!r.lamps,
+      Lamps: !!r.lamps, Signals: !!r.signals, FixtureRange:[r.lightFrom??0,r.lightTo??100],
+      ...(r.trail?{Trail:r.trail,TrailSeed:r.seed}:{}),
+      ...(r.kind==='tunnel'?{Interior:r.interior??'road',BoreTracks:r.interior==='rail'?railCount(r):0,Ways:r.tunnelWays??'none',OpenSections:!!r.openCuts}:{}),
       Kind: r.kind,
       Width: r.w * cm,
       PointWidths: r.kind === 'river' ? r.points.map((p) => (p.width ?? r.w) * cm) : [],
@@ -211,14 +230,38 @@ export function unrealScene(m: Project, world: ReturnType<typeof build>) {
       PreviewPath: t.path.map(toUE),
     }
   })
+  // Per-object fallbacks preserve authored façades when there is no replacement mesh.
+  // Reserve the fixed geometry first so a crowded tile can still use instancing.
   const Surfaces = world.root.children
-    .filter((o) => !['buildings', 'forest'].includes(o.name))
+    .filter((o) => o.userData.planting || !['buildings', 'forest'].includes(o.name))
     .map((o) => pack(o as Mesh, cm))
+  const stations = []
+  const buildings = []
+  for (const mesh of world.root.children) {
+    if (mesh.name!=='buildings') continue
+    let start=0
+    for (const {end,entity} of world.ownership.get(mesh)??[]) {
+      const {id,kind}=entity
+      if(id&&end>start){
+        if(['station','parking','bench','lamp','signpost','stop'].includes(kind))
+          stations.push({...pack(mesh as Mesh,cm,start*3,end*3),Layer:kind,MaterialKey:kind,OwnerId:id})
+        else if(['house','shop','tower','konbini','fuel','plaza'].includes(kind))
+          buildings.push({mesh:mesh as Mesh,start,end,id,kind})
+      }
+      start=end
+    }
+  }
+  let budget=965000-[...Surfaces,...stations].reduce((n,s)=>n+s.Buffer.length/64,0)
+  for(const {mesh,start,end,id,kind} of buildings){
+    if(end-start>budget)continue
+    budget-=end-start
+    stations.push({...pack(mesh,cm,start*3,end*3),Layer:kind,MaterialKey:kind,OwnerId:id})
+  }
   return {
     Format: 'levelbox-ue-1',
     MapName: m.name,
     Hour:m.hour??14,
-    Tiles:{...boundsOf(m),left:m.tiles?.left??0,right:m.tiles?.right??0},
+    Tiles:{...boundsOf(m),left:m.tiles?.left??0,right:m.tiles?.right??0,top:m.tiles?.top??0,bottom:m.tiles?.bottom??0,plots:m.tiles?.plots},
     Lights:lightData(m,world.lights),
     Characters,
     Images: m.images ?? {},
@@ -226,6 +269,6 @@ export function unrealScene(m: Project, world: ReturnType<typeof build>) {
     Seed: m.settings.seed,
     Routes,
     Sockets: sockets,
-    Surfaces,
+    Surfaces: [...Surfaces,...stations],
   }
 }

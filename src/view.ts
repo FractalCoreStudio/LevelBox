@@ -1,12 +1,18 @@
+import {crossingGrips,type CrossingGrip,type CrossingEdit} from './intersections'
+import {Drive} from './rides'
+import { previewLine,coast as closedPath,ring } from './curves'
+import type { Knot } from './model'
 import {Glow} from './fixtures'
-import { boundsOf } from './model'
+import { boundsOf, isPlot, onMap } from './model'
 import { Survey } from './survey'
 import { boreFloor } from './tunnels'
 import { pickRiver, bankNormal } from './rivers'
 import { Crowd } from './crowd'
+import { RailSignals, services, stationName, type Train } from './railway'
+import { railcar } from './geometry'
 import { Driver } from './flow'
 import { styleWorld, type Look } from './display'
-import { roadProfile } from './network'
+import { roadProfile, type Junction } from './network'
 import { knots, routeType, cubic, lever, footprint, isBuilding } from './planning'
 import { pathProfile } from './paths'
 import * as T from 'three'
@@ -39,7 +45,7 @@ const PI = Math.PI
 export class View {
   crowd: Crowd
   scene = new T.Scene()
-  camera = new T.OrthographicCamera(-1, 1, 1, -1, 1, 8000)
+  camera = new T.OrthographicCamera(-1, 1, 1, -1, 1, 14000)
   renderer: T.WebGLRenderer
   grid = new T.GridHelper(18000, 360, 0x646e79, 0x646e79)
   world: ReturnType<typeof build>
@@ -52,6 +58,16 @@ export class View {
   focus = new T.Vector3()
   plan = false
   running = false
+  trains: {train:Train; cars:T.Mesh[]}[]=[]
+  trainIndex=0
+  followTrain=false
+  hideTrainHUD=false
+  railRate=1
+  private rollingStock=new T.Group()
+  private simReady=false
+  private lastRailUpdate=0
+  private crossings:Junction[]=[]
+  private signals=new RailSignals([],1)
   ray = new T.Raycaster()
   scale = 1
   updateHUD = () => {}
@@ -59,7 +75,21 @@ export class View {
   private pending = false
   private animated: { car: T.Group; driver: Driver }[] = []
   survey = new Survey()
+  crossingMode=false
+  intersections:(CrossingGrip & {x:number;yScreen:number})[]=[]
+  movingCross?:CrossingEdit
+  hitCross(x:number,y:number){
+    return this.intersections.find(g=>Math.hypot(g.x-x,g.yScreen-y)<(g.arm?8:10))
+  }
   grips: Grip[] = []
+  harborDraft:import('./model').Route[]=[]
+  islandOutline:Point[]=[]
+  canConfirmIsland=false
+  handles:{x:number;y:number;cx:number;cy:number;axis:'w'|'h'|'d'|'all'|'yaw';u:number;v:number}[]=[]
+  grab(x:number,y:number){return this.handles.find(g=>Math.hypot(g.x-x,g.y-y)<11)}
+  endTips: {x:number;y:number;i:number}[] = []
+  section?: number
+  sectionHover?: number
   active = 0
   highlight=new Set<string>()
   hits:{x:number;y:number;entity:Entity;i:number}[]=[]
@@ -76,11 +106,12 @@ export class View {
   }
   sky = new T.HemisphereLight(0xe4f0ff, 0xded3ce, 1.92)
   eye = new T.PerspectiveCamera(69, 1, 0.05, 2800)
+  drive=new Drive()
   walking = false
   aim = 0
   pitch = 0
   held = new Set<string>()
-  look: Look = 'land'
+  look: Look = 'contour'
   glow=new Glow()
   hour = 14
   night = { value: 0 }
@@ -181,13 +212,14 @@ export class View {
     // Downward cast against walkable surfaces only. Avoid teleporting to a deck overhead.
     const ray = new T.Raycaster(new T.Vector3(x, from, z), new T.Vector3(0, -1, 0))
     const hits = ray.intersectObjects(
-      this.world.root.children.filter((o) => o.visible && ['road', 'paths', 'rail'].includes(o.name)),
+      this.world.root.children.filter((o) => o.visible && ['road','harbor', 'paths', 'rail'].includes(o.name)),
       false,
     )
     return Math.max(height(this.world.graded, x, z), hits[0]?.point.y ?? -100)
   }
   walk(p?: Point, alt?: number) {
     this.walking = !!p
+    if(!p)this.drive.mode='walk'
     this.held.clear()
     if (p) {
       this.aim = this.plan ? 0 : this.azimuth
@@ -205,6 +237,7 @@ export class View {
     this.draw()
   }
   stride(dt: number) {
+    if(this.drive.mode!=='walk'){this.drive.tick(this,dt);return}
     const held = (s: string) => Number(this.held.has(s)),
       forward = held('w') - held('s'),
       side = held('d') - held('a')
@@ -217,7 +250,7 @@ export class View {
       step = (dt * unit * (held('shift') ? 7 : 2.6)) / Math.hypot(forward, side)
     const p = this.eye.position,
       x = clamp(p.x + step * (side * Math.cos(a) - forward * Math.sin(a)), boundsOf(this.project).min+1,boundsOf(this.project).max-1),
-      z = clamp(p.z - step * (side * Math.sin(a) + forward * Math.cos(a)), -499, 499)
+      z = clamp(p.z - step * (side * Math.sin(a) + forward * Math.cos(a)), boundsOf(this.project).north+1,boundsOf(this.project).south-1)
     const deck = boreFloor(this.world.tracks, x, z, p.y - 1.7 * unit, height(this.project, x, z))
     if (
       deck === undefined &&
@@ -239,6 +272,7 @@ export class View {
     public project: Project,
   ) {
     this.focus.x=boundsOf(project).center
+    this.focus.z=boundsOf(project).centerZ
     this.hour=project.hour??14
     this.renderer = new T.WebGLRenderer({
       canvas,
@@ -265,7 +299,7 @@ export class View {
     this.grid.position.y = -55
     this.grid.material.transparent = true
     this.grid.material.opacity = 0.19
-    this.scene.add(this.grid, this.cars)
+    this.scene.add(this.grid, this.cars, this.rollingStock)
     this.guides.id = 'guides'
     canvas.after(this.guides)
     this.world = build(project)
@@ -290,11 +324,20 @@ export class View {
     this.style()
     this.visibility()
     this.crowd.refresh()
+    this.simReady=false
+    this.animated=[]
+    this.trains=[]
+    free(this.cars)
+    free(this.rollingStock)
+    this.crossings=this.world.junctions.filter(j=>j.kind==='crossing')
     if (this.running) this.traffic(true)
+    else this.trainHUD()
   }
   visibility() {
     for (const obj of this.world.root.children) obj.visible = !this.hidden.has(obj.name as Layer)
     this.cars.visible = !this.hidden.has('road')
+    this.rollingStock.visible = !this.hidden.has('rail')
+    this.trainHUD()
     this.renderer.shadowMap.needsUpdate = true
     this.draw()
   }
@@ -319,9 +362,10 @@ export class View {
     const width = w - left - right
     const elev = this.plan ? PI / 2 - 0.00001 : this.tilt
     const yaw = this.plan ? 0 : this.azimuth
-    const scale =
-      this.zoom *
-      Math.min(width / ((this.plan ? 1070 : 1390)+(boundsOf(this.project).count-1)*1000), (h - (w < 700 ? 146 : 70)) / ((this.plan ? 1070 : 1000)+(this.plan?0:(boundsOf(this.project).count-1)*640)))
+    const bounds=boundsOf(this.project)
+    const projectedWidth=this.plan?bounds.cols:Math.abs(Math.cos(yaw))*bounds.cols+Math.abs(Math.sin(yaw))*bounds.rows
+    const projectedHeight=this.plan?bounds.rows:(Math.abs(Math.cos(yaw))*bounds.rows+Math.abs(Math.sin(yaw))*bounds.cols)*Math.sin(elev)
+    const scale=this.zoom*Math.min(width/(70+1000*projectedWidth),(h-(w<700?146:70))/(this.plan?70+1000*projectedHeight:270+1000*projectedHeight))
     this.scale = scale
     const cx = (w + left - right) / 2,
       cy = h * 0.5 + (w < 700 ? -18 : this.plan ? -19 : -5)
@@ -343,15 +387,18 @@ export class View {
     this.draw()
   }
   pan(dx: number, dy: number) {
+    if(this.followTrain){this.followTrain=false;this.trainHUD()}
     const t = this.plan ? 0 : this.azimuth
     const u = -dx / this.scale,
       v = -dy / this.scale / (this.plan ? 1 : Math.sin(this.tilt))
     this.focus.x = clamp(this.focus.x + u * Math.cos(t) + v * Math.sin(t), boundsOf(this.project).min-150,boundsOf(this.project).max+150)
-    this.focus.z = clamp(this.focus.z - u * Math.sin(t) + v * Math.cos(t), -650, 650)
+    this.focus.z = clamp(this.focus.z - u * Math.sin(t) + v * Math.cos(t), boundsOf(this.project).north-150,boundsOf(this.project).south+150)
     this.position()
   }
   reset() {
-    this.focus.set(boundsOf(this.project).center,0,0)
+    this.followTrain=false
+    this.trainHUD()
+    this.focus.set(boundsOf(this.project).center,0,boundsOf(this.project).centerZ)
     this.azimuth = 0.5
     this.tilt = 0.67
     this.zoom = 1
@@ -387,7 +434,7 @@ export class View {
       for (let y = 391; y >= floor - step; y -= step) {
         const p = position(y)
         if (
-          p.x<boundsOf(this.project).min || p.x>boundsOf(this.project).max || Math.abs(p.z)>500 ||
+          !onMap(this.project,p.x,p.z) ||
           y > Math.max(floor, height(this.project, p.x, p.z))
         )
           continue
@@ -400,7 +447,7 @@ export class View {
           else a = mid
         }
         const pt = position(a)
-        return { p: { x: clamp(pt.x,boundsOf(this.project).min,boundsOf(this.project).max), z: clamp(pt.z, -500, 500) }, entity: undefined, y: a }
+        return { p: { x: clamp(pt.x,boundsOf(this.project).min,boundsOf(this.project).max), z: clamp(pt.z,boundsOf(this.project).north,boundsOf(this.project).south) }, entity: undefined, y: a }
       }
       return
     }
@@ -420,24 +467,27 @@ export class View {
     return { p, entity: entity ?? river, y: hit.point.y }
   }
   // Guides are projected separately so cursor movement doesn't redraw the entire map.
-  private guide: { object: Entity | null; points: Point[]; radius: number } = {
+  private guide: { pen?: { k: Knot[]; smooth: boolean; active: number;band?:number;closed?:boolean;river?:boolean;stops?:boolean }; object: Entity | null; points: Point[]; radius: number } = {
     object: null,
     points: [],
     radius: 0,
   }
-  outline(object: Entity | null, points: Point[] = [], radius = 0) {
-    this.guide = { object, points, radius }
+  outline(object: Entity | null, points: Point[] = [], radius = 0, pen?: { k: Knot[]; smooth: boolean; active: number;band?:number;closed?:boolean;river?:boolean;stops?:boolean }) {
+    this.guide = { object, points, radius, pen }
     this.drawGuides()
   }
   private drawGuides() {
     const ctx = this.guides.getContext('2d')!
-    const { object, points, radius } = this.guide
+    const { object, points, radius, pen } = this.guide
     const width = this.canvas.clientWidth,
       h = this.canvas.clientHeight
     const ratio = this.guides.width / width
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
     ctx.clearRect(0, 0, width, h)
+    this.intersections=[]
     this.grips = []
+    this.handles=[]
+    this.endTips = []
     const pos = new T.Vector3()
     const project = (p: Point, y = Math.max(0, height(this.project, p.x, p.z)) + 1.8) => {
       pos.set(p.x, y, p.z).project(this.camera)
@@ -454,8 +504,8 @@ export class View {
       ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle='#19241b';ctx.fill()
       ctx.strokeStyle='#c1ff7f';ctx.lineWidth=1.6;ctx.stroke()
     }
-    for(const route of this.project.routes){
-      if(route===object||!this.highlight.has(route.kind)||this.hidden.has(layerOf(route)))continue
+    for(const route of [...this.project.routes,...(this.project.shapes??[])]){
+      if(route.shape?(route===object||!(this.highlight.has(route.shape)||this.highlight.has('block')&&['park','court','pond','district'].includes(route.shape))):route.yard || route===object||!(this.highlight.has(route.kind)||(route.harbor&&this.highlight.has('harbor')))||this.hidden.has(layerOf(route)))continue
       const path=this.world.tracks.get(route)
       const pixel=(p:Point)=>{
         if(route.kind==='river')return project(p,.25)
@@ -479,6 +529,25 @@ export class View {
       if(!this.highlight.has(item.kind)||this.hidden.has(layerOf(item))||item===object)continue
       const altitude=height(this.project,item.x,item.z)+(item.offset??0)
       mark(item,project(item,altitude+item.h*.75),0,item.kind==='tree'?2.4:4.7)
+    }
+    if (!this.hidden.has('rail') && (this.highlight.has('rail') || this.trains.length || object?.kind==='station' || object?.kind==='rail')) {
+      ctx.font='600 12px "Inter Variable", sans-serif'
+      ctx.textAlign='center'
+      ctx.textBaseline='middle'
+      for (const o of this.project.objects) {
+        if(o.kind!=='station' || this.hidden.has('buildings'))continue
+        const [x,y]=project(o,height(this.project,o.x,o.z)+(o.offset??0)+o.h)
+        const label=stationName(o)
+        const w=Math.min(158,ctx.measureText(label).width+18)
+        const top=y-26-Math.min(this.scale*o.d*.5,36)
+        ctx.beginPath()
+        ctx.roundRect(x-w/2,top,w,21,5)
+        ctx.fillStyle=o.attached?'#103952ed':'#442c1ded'
+        ctx.fill()
+        ctx.fillStyle=o.attached?'#b4efff':'#ffc27a'
+        ctx.fillText(label,x,top+11,w-10)
+        this.hits.push({x,y:top+10,entity:o,i:0})
+      }
     }
     let previous:readonly [number,number]|undefined
     this.questStops.forEach((o,i)=>{
@@ -509,7 +578,89 @@ export class View {
       this.grips,
       !this.hidden.has('road'),
     )
-    if ((!points.length && !object) || object?.kind === 'tunnel') return
+    if(this.harborDraft.length) {
+      ctx.save()
+      for(const r of this.harborDraft){
+        ctx.beginPath()
+        for(const p of r.points)ctx.lineTo(...project(p,r.deck))
+        ctx.lineWidth=Math.max(3,r.w*this.scale)
+        ctx.strokeStyle=r.harbor==='breakwater'?'#ffcb74':'#9dffd8'
+        ctx.stroke()
+      }
+      ctx.restore()
+    }
+    const confirm=document.getElementById('island-ok')
+    if(confirm) {
+      const coast=this.survey.island && this.islandOutline
+      confirm.hidden=!(coast?.length && this.canConfirmIsland && !this.walking)
+      if(!confirm.hidden && coast) {
+        const xy=coast.map(p=>project(p))
+        const xs=xy.map(v=>v[0]),ys=xy.map(v=>v[1])
+        const middle=(Math.min(...xs)+Math.max(...xs))/2
+        confirm.style.left=clamp(middle,92,width-(width>860?408:92))+'px'
+        confirm.style.top=clamp(Math.max(...ys)+23+this.canvas.getBoundingClientRect().top,82,innerHeight-100)+'px'
+      }
+    }
+    if (pen) {
+      const { k, smooth, active } = pen
+      ctx.save()
+      ctx.beginPath()
+      const curve=pen.closed?closedPath(k):pen.stops?k:previewLine(k,smooth)
+      if(pen.band&&curve.length>1){
+        const edge=(side:number)=>curve.map((p,i)=>{
+          const n=bankNormal(curve,i)
+          return project({x:p.x+side*n.x*pen.band!/2,z:p.z+side*n.z*pen.band!/2})
+        })
+        for(const p of [...edge(1),...edge(-1).reverse()])ctx.lineTo(...p)
+        ctx.closePath();ctx.fillStyle=pen.river?'#27c4f657':'#fed29440';ctx.fill()
+        ctx.strokeStyle=pen.river?'#79f5ff':'#fed294';ctx.lineWidth=1.5;ctx.stroke()
+        ctx.beginPath()
+      }
+      for(const p of curve)ctx.lineTo(...project(p))
+      if(pen.closed){ctx.closePath();ctx.fillStyle='#beff623b';ctx.fill()}
+      if(pen.river||pen.stops)ctx.setLineDash([8,4])
+      ctx.strokeStyle = '#13232b'
+      ctx.lineWidth = 5
+      ctx.stroke()
+      ctx.strokeStyle = '#c1ff62'
+      ctx.lineWidth = 2.4
+      ctx.stroke()
+      const dot = (p: Point, size: number, color: string) => {
+        ctx.beginPath()
+        ctx.arc(...project(p), size, 0, PI * 2)
+        ctx.fillStyle = color
+        ctx.fill()
+        ctx.strokeStyle = '#12202a'
+        ctx.lineWidth = 1.6
+        ctx.stroke()
+      }
+      ctx.setLineDash([])
+      const anchor = k[active]
+      if (anchor&&!pen.stops) for (const side of ['incoming', 'outgoing'] as const) {
+        if (!anchor[side]) continue
+        const p = lever(k, active, side, smooth)
+        ctx.beginPath()
+        ctx.moveTo(...project(anchor))
+        ctx.lineTo(...project(p))
+        ctx.strokeStyle = '#86deff'
+        ctx.lineWidth = 1.8
+        ctx.stroke()
+        dot(p, 4.8, '#86deff')
+      }
+      k.forEach((p,i)=>{
+        const numbered=pen.river||pen.stops
+        dot(p,numbered?9:5,i===active?'#beff62':i>active?'#83eaff':'#fff')
+        if(numbered){
+          const [x,y]=project(p)
+          ctx.font='bold 11px sans-serif';ctx.textAlign='center';ctx.fillStyle='#102029'
+          ctx.fillText(i>active?'+':String(i+1),x,y+3.6)
+          if(!i){ctx.strokeStyle='#13242d';ctx.lineWidth=3;const text=pen.river?'Quelle':'Start'
+            ctx.strokeText(text,x,y-14);ctx.fillStyle='#fff';ctx.fillText(text,x,y-14)}
+        }
+      })
+      ctx.restore()
+    }
+    if ((!points.length && !object && !this.crossingMode) || object?.kind === 'tunnel') return
     ctx.beginPath()
     function line(pts: Point[], loop = false) {
       pts.forEach((v, i) => {
@@ -544,6 +695,9 @@ export class View {
           if (i) ctx.lineTo(...a)
           else ctx.moveTo(...a)
         })
+      } else if(object.shape){
+        line(object.points,object.shape!=='ridge')
+        if(object.shape!=='ridge'){ctx.fillStyle=object.shape==='clearing'?'#ffbf6a40':'#baff5935';ctx.fill()}
       } else if (object.kind === 'foot' || object.kind === 'bike') {
         pathProfile(this.project, object).profile.forEach((v, i) => {
           const [x, y] = project(v, v.y + 0.1)
@@ -562,6 +716,26 @@ export class View {
             else ctx.lineTo(x, y)
           })
         } else line(object.points)
+      }
+    } else if (object && isPlot(object.kind)) {
+      const c=Math.cos(object.angle), s=Math.sin(object.angle)
+      const local=(u:number,v:number)=>({x:object.x+c*u-s*v,z:object.z+s*u+c*v})
+      const {w,d}=object
+      const edge=(u:number,v:number,a:number,b:number) => {
+        const n=Math.ceil(Math.hypot(a-u,b-v)/5)
+        return Array.from({length:n+1},(_,i)=>local(u+(a-u)*i/n,v+(b-v)*i/n))
+      }
+      if(object.kind==='meadow') line(Array.from({length:64},(_,i)=>
+        local(w*Math.cos(i*PI/32)/2,d*Math.sin(i*PI/32)/2)),true)
+      else {
+        for(const sign of [-1,1]) {
+          line(edge(-w/2,sign*d/2,w/2,sign*d/2))
+          line(edge(sign*w/2,-d/2,sign*w/2,d/2))
+        }
+        if(object.kind==='field' && object.crop!=='soil' && !this.project.objects.includes(object)){
+          const gap=d/Math.max(1,Math.round(d/(object.rowGap??4)))
+          for(let v=-d/2+gap/2;v<d/2;v+=gap*Math.max(1,Math.ceil(14/(gap*this.scale)))) line(edge(-w/2,v,w/2,v))
+        }
       }
     } else if (object) {
       const o = object,
@@ -631,6 +805,39 @@ export class View {
     ctx.lineWidth = 1.8
     ctx.stroke()
     if (object && 'x' in object) {
+      const [cx,cy] = project(object,height(this.project,object.x,object.z)+(object.offset??0)+object.h*.5)
+      const radius=clamp(Math.max(object.w,object.d)*this.scale*.56,50,118)
+      const bearing=object.angle+(this.plan?0:this.azimuth)
+      ctx.save()
+      if(this.project.objects.includes(object)){
+        const top=this.canvas.getBoundingClientRect().top
+        ctx.lineWidth=1.5
+        ctx.beginPath();ctx.arc(cx,cy,radius+19,0,2*PI)
+        ctx.strokeStyle='#152122bb';ctx.lineWidth=4;ctx.stroke()
+        ctx.strokeStyle='#beff62';ctx.lineWidth=1.6;ctx.stroke()
+        const handle=(axis:'w'|'h'|'d'|'all'|'yaw',a:number,d:number,col:string,label:string)=>{
+          const u=Math.cos(a),v=Math.sin(a),x=cx+d*u,y=cy+d*v
+          this.handles.push({axis,x,y:y+top,cx,cy:cy+top,u,v})
+          if(axis!=='yaw'&&axis!=='all'){
+            ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(x,y)
+            ctx.strokeStyle='#142327';ctx.lineWidth=4;ctx.stroke()
+            ctx.strokeStyle=col;ctx.lineWidth=2;ctx.stroke()
+          }
+          ctx.fillStyle=col;ctx.lineWidth=1.5;ctx.strokeStyle='#142327';ctx.beginPath()
+          if(axis==='yaw'||axis==='all')ctx.arc(x,y,10,0,PI*2)
+          else ctx.roundRect(x-9,y-9,18,18,4)
+          ctx.fill();ctx.stroke()
+          ctx.fillStyle='#102029';ctx.font='bold 12px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle'
+          ctx.fillText(label,x,y+.5)
+        }
+        handle('w',bearing,radius,'#ff9783','X')
+        handle('d',bearing+PI*.5,radius,'#bcff72','Y')
+        const up=[-PI/2,-PI*.75,-PI*.25,PI].find(a=>Math.cos(a-bearing)<.82&&Math.sin(a-bearing)<.82)??bearing+PI
+        handle('h',up,radius,'#81d6ff','Z')
+        handle('yaw',bearing-PI*.25,radius+19,'#bcff72','↻')
+        handle('all',0,0,'#ffffff','⤢')
+      }
+      ctx.restore()
       const e = this.world.access.doors.get(object)
       if (e) {
         const color = e.link ? '#7bfff0' : '#ffb06e'
@@ -678,7 +885,7 @@ export class View {
         this.grips.push({ x, y: y + this.canvas.getBoundingClientRect().top, p, i, kind })
         ctx.beginPath()
         ctx.arc(x, y, r, 0, Math.PI * 2)
-        ctx.fillStyle = anchor ? (i === this.active ? '#bef861' : '#fff') : plus ? '#23272e' : '#8de0fc'
+        ctx.fillStyle = anchor ? (i === (this.section ?? this.active) ? '#bef861' : '#fff') : plus ? '#23272e' : '#8de0fc'
         ctx.fill()
         ctx.strokeStyle = plus ? '#c5fc77' : '#18231c'
         ctx.lineWidth = 1.6
@@ -689,16 +896,31 @@ export class View {
           ctx.fillRect(x - 0.6, y - 2.6, 1.2, 5.2)
         }
       }
+      if (this.section !== undefined) {
+        const start = this.section
+        const end = this.sectionHover ?? start
+        if (start >= 0 && end >= 0 && Math.max(start, end) < k.length) {
+          ctx.beginPath()
+          for (let j = Math.min(start, end); j < Math.max(start, end); j++)
+            for (let n = 0; n <= 24; n++) ctx.lineTo(...pixel(cubic(k, j, n / 24, object.smooth)))
+          ctx.lineWidth = 6
+          ctx.strokeStyle = '#60e1ff'
+          ctx.stroke()
+        }
+        k.forEach((v, i) => dot(v, i, 'anchor'))
+        return
+      }
+      const closed=object.shape&&object.shape!=='ridge'
+      const controls=closed?ring(k):k,offset=closed?1:0
       k.forEach((v, i) => {
-        if (i === k.length - 1) return
-        const a = pixel(v),
-          b = pixel(k[i + 1])
-        if (Math.hypot(a[0] - b[0], a[1] - b[1]) > 32) dot(cubic(k, i, 0.5, object.smooth), i, 'plus')
+        if (!closed && i === k.length - 1) return
+        const a=pixel(v),b=pixel(controls[i+offset+1])
+        if(Math.hypot(a[0]-b[0],a[1]-b[1])>32)dot(cubic(controls,i+offset,.5,object.smooth),i,'plus')
       })
       const i = clamp(this.active, 0, k.length - 1)
       for (const side of ['incoming', 'outgoing'] as const) {
-        if (!k[i + (side === 'incoming' ? -1 : 1)]) continue
-        const p = lever(k, i, side, object.smooth)
+        if (!controls[i+offset + (side === 'incoming' ? -1 : 1)]) continue
+        const p = lever(controls, i+offset, side, object.smooth)
         ctx.beginPath()
         ctx.moveTo(...pixel(k[i]))
         ctx.lineTo(...pixel(p))
@@ -721,7 +943,7 @@ export class View {
           const dx = b[0] - a[0],
             dy = b[1] - a[1],
             size = Math.max(0.001, Math.hypot(dx, dy))
-          if (j !== i && (size < 15 || this.scale < 0.78)) return
+          if (j !== i) return
           const mult = Math.max(1, 19 / size)
           for (const side of [-1, 1]) {
             const x = a[0] + side * dx * mult,
@@ -772,14 +994,119 @@ export class View {
         })
       }
       k.forEach((v, i) => dot(v, i, 'anchor'))
+      // Keep the extension target separate from the draggable knot and its handles.
+      if (!object.shape&&dist(k[0],k.at(-1)!)>.5) for(const i of [0,k.length-1]){
+        const [ax,ay]=pixel(k[i]), [bx,by]=pixel(k[i===0?1:i-1])
+        const theta=Math.atan2(ay-by,ax-bx)
+        const x=ax+27*Math.cos(theta),y=ay+27*Math.sin(theta)
+        this.endTips.push({x,y:y+this.canvas.getBoundingClientRect().top,i})
+        ctx.save()
+        ctx.beginPath()
+        ctx.moveTo(ax+7*Math.cos(theta),ay+7*Math.sin(theta))
+        ctx.lineTo(x,y)
+        ctx.lineWidth=2
+        ctx.strokeStyle='#c1ff62'
+        ctx.stroke()
+        ctx.beginPath()
+        ctx.arc(x,y,10.5,0,PI*2)
+        ctx.fillStyle='#c1ff62'
+        ctx.fill()
+        ctx.strokeStyle='#13222b'
+        ctx.stroke()
+        ctx.beginPath()
+        ctx.moveTo(x-4.5,y)
+        ctx.lineTo(x+4.5,y)
+        ctx.moveTo(x,y-4.5)
+        ctx.lineTo(x,y+4.5)
+        ctx.stroke()
+        ctx.restore()
+      }
+    }
+    const road=object?.kind==='road'?object:undefined
+    if(!this.hidden.has('road')&&(road||(!object&&this.crossingMode&&!pen&&points.length<=1))){
+      ctx.save()
+      const top=this.canvas.getBoundingClientRect().top
+      if(this.movingCross?.length){
+        for(const {route,knot} of this.movingCross){
+          ctx.beginPath()
+          route.points.forEach((v,i)=>{const a=project(v);if(i)ctx.lineTo(...a);else ctx.moveTo(...a)})
+          ctx.strokeStyle='#13222b';ctx.lineWidth=5;ctx.stroke()
+          ctx.strokeStyle='#55f4e3';ctx.lineWidth=2.2;ctx.stroke()
+          ctx.beginPath();ctx.arc(...project(knot),6,0,Math.PI*2);ctx.fillStyle='#55f4e3';ctx.fill()
+        }
+      } else for(const grip of crossingGrips(this.world.junctions,this.world.tracks,road)){
+        const [x,y]=project(grip.p,grip.y+.35)
+        if(x<0||x>width||y<0||y>h)continue
+        const [cx,cy]=project(grip.node,grip.node.y+.35)
+        if(grip.arm){
+          if(Math.hypot(x-cx,y-cy)<21)continue
+          if(this.grips.some(g=>(g.kind==='incoming'||g.kind==='outgoing')&&Math.hypot(g.x-x,g.y-top-y)<13))continue
+          ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(x,y)
+          ctx.lineWidth=1.6;ctx.strokeStyle='#68f3da';ctx.setLineDash([3,3]);ctx.stroke();ctx.setLineDash([])
+        }
+        ctx.save();ctx.translate(x,y)
+        if(!grip.arm)ctx.rotate(Math.PI/4)
+        const r=grip.arm?4.6:6.4
+        ctx.fillStyle=grip.arm?'#142d35':'#69f1d8'
+        ctx.strokeStyle=grip.arm?'#69f1d8':'#142d35'
+        ctx.lineWidth=1.8
+        ctx.beginPath();ctx.roundRect(-r,-r,r*2,r*2,2);ctx.fill();ctx.stroke()
+        ctx.restore()
+        this.intersections.push({...grip,x,yScreen:y+top})
+      }
+      ctx.restore()
     }
   }
 
+  trainHUD() {
+    const hud=document.getElementById('train-hud')
+    if(!hud)return
+    const t=this.trains[this.trainIndex]?.train
+    hud.hidden=!t || this.hidden.has('rail') || this.hideTrainHUD
+    if(!t)return
+    const status=!this.running?'Pausiert':t.signal?'Signal · Kreuzung belegt':t.waiting>0?
+      (t.current?stationName(t.current):'Wende')+' · '+Math.ceil(t.waiting)+' s':
+      t.next?'→ '+stationName(t.next):'Unterwegs'
+    hud.querySelector('strong')!.textContent='Zug '+(this.trainIndex+1)+' · Gleis '+(t.lane+1)+' · '+t.kmh+' km/h'
+    hud.querySelector('small')!.textContent=status
+    hud.querySelector('[data-a="train-rate"]')!.textContent=this.railRate+'×'
+    hud.querySelector('[data-a="train-follow"]')!.classList.toggle('on',this.followTrain)
+    hud.querySelector<HTMLButtonElement>('[data-a="train-next"]')!.hidden=this.trains.length<2
+  }
+  private moveTrains(dt:number) {
+    const limits=this.signals.limits(this.trains.map(s=>s.train))
+    for(const {train,cars} of this.trains) {
+      if(dt)train.tick(dt*this.railRate,limits.get(train))
+      for(const [i,car] of cars.entries()) {
+        const d=((cars.length-1)/2-i)*train.pitch
+        const a=train.sample(d-train.pitch*.31), b=train.sample(d+train.pitch*.31)
+        const p=train.sample(d)
+        car.position.set((a.x+b.x)/2,Math.max(p.y,(a.y+b.y)/2)+.35,(a.z+b.z)/2)
+        car.rotation.set(0,-Math.atan2(b.z-a.z,b.x-a.x),Math.atan2(b.y-a.y,dist(a,b)),'YXZ')
+        car.scale.set(train.pitch/16,train.width/4.5,train.width/4.5)
+      }
+    }
+    if(this.followTrain && !this.walking && this.rollingStock.visible && this.trains.length) {
+      const p=this.trains[this.trainIndex].train.sample()
+      this.focus.set(p.x,p.y,p.z)
+      this.position()
+    }
+  }
   traffic(on: boolean) {
     this.running = on
-    this.animated = []
-    free(this.cars)
-    if (on)
+    if (on && !this.simReady) {
+      this.simReady=true
+      this.crossings=this.world.junctions.filter(j=>j.kind==='crossing')
+      this.signals=new RailSignals(this.world.junctions,this.project.settings.size/1000)
+      this.trains=services(this.project,this.world.tracks,this.world.junctions).map((train,i)=>{
+        const cars=Array.from({length:train.count},(_,j)=>railcar(j===0,j===train.count-1,
+          [0xe3472f,0x039da8,0x3761c6,0xe59227][i%4]))
+        this.rollingStock.add(...cars)
+        return {train,cars}
+      })
+      if(this.trainIndex>=this.trains.length)this.trainIndex=0
+      if(!this.trains.length)this.followTrain=false
+      this.moveTrains(0)
       for (const [r, track] of this.world.tracks) {
         if (r.kind !== 'road' || track.length < 2) continue
         const length = track.at(-1)!.length
@@ -809,6 +1136,9 @@ export class View {
           })
         }
       }
+    }
+    this.trainHUD()
+    this.drawGuides()
     this.draw()
   }
   draw() {
@@ -818,14 +1148,32 @@ export class View {
       this.pending = false
       const dt = clamp((time - this.clock) / 1000, 0, 0.12)
       this.clock = time
-      if (this.running)
+      if (this.running) {
+        this.moveTrains(dt)
+        if(this.trains.length && time-this.lastRailUpdate>150) {
+          this.lastRailUpdate=time
+          this.trainHUD()
+        }
+        const blocked=this.crossings.filter(j=>this.trains.some(({train})=>
+          train.approach(j)<train.half+j.radius+train.speed*1500/this.project.settings.size))
         for (const { car, driver } of this.animated) {
-          const p = driver.tick((dt * 1000) / this.project.settings.size)
+          const wait=!driver.turn && blocked.some(j=>j.links.some(l=>{
+            const gap=(l.at-driver.at)*driver.dir
+            return l.route===driver.route && gap>=j.radius && gap<j.radius+5
+          }))
+          const p = wait ? driver.lane() : driver.tick((dt * 1000) / this.project.settings.size)
           car.position.set(p.x, p.y + 1.4 * car.scale.x, p.z)
           car.rotation.y = -p.angle
         }
+      }
       if (this.cycle) this.light((this.hour + dt * 0.4) % 24)
-      if (this.walking) this.stride(dt)
+      if(this.walking)this.stride(dt)
+      else if(this.held.size){
+        const speed=(this.held.has('shift')?880:385)*dt
+        const across=Number(this.held.has('a'))-Number(this.held.has('d'))
+        const forward=Number(this.held.has('w'))-Number(this.held.has('s'))
+        if(forward||across)this.pan(across*speed,forward*speed*(this.plan?1:Math.sin(this.tilt)))
+      }
       if (this.cycle || this.running || this.walking) this.draw()
       this.fitShadows()
       this.crowd.tick(dt)

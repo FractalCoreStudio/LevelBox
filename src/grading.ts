@@ -1,31 +1,8 @@
 import { boundsOf } from './model'
-import { type Route, type Project, STEP, N, lerp, clamp, edgeWidth } from './model'
+import { type Route, type Project, STEP, lerp, clamp, edgeWidth } from './model'
 import type { Track, Node3, Junction } from './network'
-
-// Distance-based filtering preserves a plane and ignores the density of spline
-// control points. Reflect the gradient at each boundary, keeping the endpoints.
-function smooth(t: Track, values: number[], radius: number) {
-  const n = t.length - 1
-  return t.map((p, i) => {
-    if (i === 0 || i === n) return values[i]
-    let sum = 0,
-      total = 0
-    const add = (y: number, x: number, ds: number) => {
-      const w = ds * Math.max(0, 1 - ((x - p.length) / radius) ** 2) ** 3
-      total += w
-      sum += y * w
-    }
-    for (let j = i; j >= 0 && p.length - t[j].length < radius; j--) sample(j)
-    for (let j = i + 1; j <= n && t[j].length - p.length < radius; j++) sample(j)
-    function sample(j: number) {
-      const ds = (t[Math.min(n, j + 1)].length - t[Math.max(0, j - 1)].length) / 2
-      add(values[j], t[j].length, ds)
-      if (p.length < radius) add(2 * values[0] - values[j], -t[j].length, ds)
-      if (t[n].length - p.length < radius) add(2 * values[n] - values[j], 2 * t[n].length - t[j].length, ds)
-    }
-    return total ? sum / total : values[i]
-  })
-}
+import { pathProfile, type Section } from './paths'
+import { smoothProfile } from './profiles'
 const ease = (v: number) => {
   const u = clamp(v)
   return u * u * (3 - 2 * u)
@@ -39,7 +16,8 @@ export function layGrade(t: Track, r: Route, scale: number) {
   const n = t.length - 1,
     len = t[n].length
   const limit = grade(r)
-  const raw = t.map((p) => Math.max(3.2, p.ground + 1))
+  const clearance=r.kind==='rail'? .58 : .16
+  const raw = t.map((p) => Math.max(p.ground<.4 || r.base==='bridge'?3.2:.55, p.ground + clearance))
   const ramp = (d: number) => lerp(r.startHeight ?? 0, r.endHeight ?? 0, d / len) / scale
   if (r.base === 'bridge') {
     for (const p of t) {
@@ -57,7 +35,7 @@ export function layGrade(t: Track, r: Route, scale: number) {
       raw[k] = lerp(raw[j], raw[i], (t[k].length - t[j].length) / (t[i].length - t[j].length))
   }
   const radius = r.kind === 'rail' ? 54 : 32
-  const upper = smooth(t, raw, radius),
+  const upper = smoothProfile(t, raw, radius),
     lower = upper.slice()
   for (const dir of [1, -1]) {
     for (let i = dir === 1 ? 1 : n - 1; i >= 0 && i <= n; i += dir) {
@@ -68,9 +46,9 @@ export function layGrade(t: Track, r: Route, scale: number) {
   }
   // Stay close to habitable ground. High peaks are excavated and the bottom
   // envelope carries slightly more weight than the top in mountainous terrain.
-  const profile = smooth(
+  const profile = smoothProfile(
     t,
-    upper.map((y, i) => Math.max(3.2, lerp(lower[i], y, 0.32))),
+    upper.map((y, i) => Math.max(t[i].ground<=0 ? 2.4 : .55, lerp(lower[i], y, 0.32))),
     radius,
   )
   t.forEach((v, i) => {
@@ -87,7 +65,7 @@ function classify(t: Track, r: Route) {
   for (const p of t) p.bridge = false
   for (let i = 0; i < t.length; i++) {
     const p = t[i]
-    if (p.ground > 0 && p.y - p.ground < 6) continue
+    if (p.ground > 0 && p.y - p.ground < (r.kind === 'rail' ? 8 : 10)) continue
     let start = i,
       wet = false
     while (start > 0 && t[start - 1].y - t[start - 1].ground > 2.7) start--
@@ -95,7 +73,7 @@ function classify(t: Track, r: Route) {
       if (t[i].ground <= 0) wet = true
       i++
     }
-    if (!wet && t[i - 1].length - t[start].length < 18) continue
+    if (!wet && t[i - 1].length - t[start].length < 27) continue
     if (last >= 0 && t[start].length - t[last].length < 15) start = last
     for (let j = start; j < i; j++) t[j].bridge = true
     last = i - 1
@@ -168,7 +146,7 @@ export function approachGrades(tracks: Map<Route, Track>, nodes: Junction[]) {
         p.y = lerp(s.node.y, original[k], fixed ? Math.max(blend(s, f), ease(f / travel)) : blend(s, f))
       }
     }
-    const fair = smooth(
+    const fair = smoothProfile(
       t,
       t.map((p) => p.y),
       r.kind === 'rail' ? 29 : 23,
@@ -182,12 +160,12 @@ export function approachGrades(tracks: Map<Route, Track>, nodes: Junction[]) {
 
 // Earthwork is a derived render surface. Editing or removing a route never
 // bakes its excavation into the user's heightmap. Water and lower decks win.
-export function gradedSurface(m: Project, tracks: Map<Route, Track>) {
+export function gradedSurface(m: Project, tracks: Map<Route, Track>, paths?: Map<Route, Section[]>) {
   const surface = { ...m, heights: m.heights.slice() }
   const top = new Float64Array(m.heights.length).fill(Infinity)
-  const {min:xMin,nx}=boundsOf(m)
+  const {min:xMin,nx,north,nz}=boundsOf(m)
   const col=(v:number)=>clamp(Math.round((v-xMin)/STEP),0,nx)
-  const index = (v: number) => clamp(Math.round((v + 500) / STEP), 0, N)
+  const index = (v: number) => clamp(Math.round((v - north) / STEP), 0, nz)
   for (const [r, t] of tracks) {
     if (r.kind !== 'road' && r.kind !== 'rail') continue
     const left = edgeWidth(r, -1) + 0.7,
@@ -206,7 +184,7 @@ export function gradedSurface(m: Project, tracks: Map<Route, Track>) {
             h = m.heights[id]
           if (h <= 0) continue
           const x = k * STEP + xMin - a.x,
-            z = j * STEP - 500 - a.z
+            z = j * STEP + north - a.z
           const d = (x * dx + z * dz) / len
           if (d < -STEP * 1.55 || d > len + STEP * 1.55) continue
           const u = (z * dx - x * dz) / len
@@ -215,11 +193,16 @@ export function gradedSurface(m: Project, tracks: Map<Route, Track>) {
           if (margin > STEP * 1.55) continue
           const y = lerp(a.y, b.y, clamp(d / len))
           const weight = ease((margin - STEP * 1.27) / (STEP * 0.28))
-          const under = lerp(y - 0.92, h, weight)
+          // Project along the local grade to keep uphill grid corners close to the deck.
+          const slope = (b.y-a.y)/len
+          const pad = r.kind==='rail'?.46:.125
+          const atEnd = (i===1 && d<0) || (i===t.length-1 && d>len)
+          const profileY=y+(atEnd?0:slope*(d-clamp(d,0,len)))
+          const under = lerp(profileY-pad, h, weight)
           if (under >= top[id]) continue
           top[id] = under
           const bridge = a.bridge || b.bridge || r.base === 'bridge'
-          const target = bridge ? Math.min(h, under) : clamp(h, lerp(y - 1.35, h, weight), under)
+          const target = bridge ? Math.min(h, under) : clamp(h, lerp(profileY-pad-.14, h, weight), under)
           surface.heights[id] = target
         }
     }
@@ -227,29 +210,45 @@ export function gradedSurface(m: Project, tracks: Map<Route, Track>) {
   // At a bend protect all four corners of each crossed grid cell.
   for (const [r, t] of tracks)
     if (r.kind === 'road' || r.kind === 'rail')
-      for (const p of t) {
+      for (const [i,p] of t.entries()) {
+        const a=t[Math.max(0,i-1)], b=t[Math.min(i+1,t.length-1)]
+        const slope=(b.y-a.y)/(b.length-a.length||1)
         const max = edgeWidth(r, 1) + 0.8,
           min = -edgeWidth(r, -1) - 0.8
         const steps = Math.ceil((max - min) / 2)
         for (let k = 0; k <= steps; k++) {
           const v = lerp(min, max, k / steps)
           const ix = clamp(Math.floor((p.x - v * Math.sin(p.angle) - xMin) / STEP), 0, nx - 1)
-          const iz = clamp(Math.floor((p.z + v * Math.cos(p.angle) + 500) / STEP), 0, N - 1)
+          const iz = clamp(Math.floor((p.z + v * Math.cos(p.angle) - north) / STEP), 0, nz - 1)
           for (const offset of [0, 1, nx + 1, nx + 2]) {
             const cell = iz * (nx + 1) + ix + offset
-            surface.heights[cell] = Math.min(surface.heights[cell], p.y - 0.45)
+            const dx=xMin+STEP*(cell%(nx+1))-p.x,dz=north+STEP*Math.floor(cell/(nx+1))-p.z
+            const tangent=dx*Math.cos(p.angle)+dz*Math.sin(p.angle)
+            const boundary=ix===0||ix===nx-1||iz===0||iz===nz-1
+            const limit=p.y+(boundary?Math.min(0,slope*tangent):slope*tangent)-.105
+            surface.heights[cell] = Math.min(surface.heights[cell], limit)
           }
         }
       }
+  // Protect semicircular caps and the curb wrapping the tip.
+  for(const [r,t] of tracks)if(r.kind==='road')for(const [p,dir] of [[t[0],-1],[t.at(-1)!,1]] as const){
+    const R=Math.max(edgeWidth(r,1),edgeWidth(r,-1))+.7+STEP*Math.SQRT2
+    for(let j=index(p.z-R);j<=index(p.z+R);j++)for(let i=col(p.x-R);i<=col(p.x+R);i++){
+      const dx=xMin+i*STEP-p.x,dz=north+j*STEP-p.z,id=j*(nx+1)+i
+      if(Math.hypot(dx,dz)>R||dir*(dx*Math.cos(p.angle)+dz*Math.sin(p.angle))< -STEP)continue
+      top[id]=Math.min(top[id],p.y-.11)
+      surface.heights[id]=Math.min(surface.heights[id],top[id])
+    }
+  }
   // Cut and fill individual lots on dry ground only. Respect road and path ceilings.
   const padHeights=surface.heights.slice()
   const best=new Float64Array(padHeights.length).fill(Infinity)
   for(const o of m.objects){
-    if(!['house','tower','shop','konbini','fuel','station','stop'].includes(o.kind)||Math.abs(o.offset??0)>.001)continue
+    if(!['house','tower','shop','konbini','fuel','station','stop','parking'].includes(o.kind)||Math.abs(o.offset??0)>.001)continue
     const radius=Math.hypot(o.w,o.d)*.5+3*STEP, c=Math.cos(o.angle), s=Math.sin(o.angle)
     const cells=[], heights=[]
     for(let j=index(o.z-radius);j<=index(o.z+radius);j++)for(let i=col(o.x-radius);i<=col(o.x+radius);i++){
-      const x=i*STEP+xMin-o.x,z=j*STEP-500-o.z,id=j*(nx+1)+i
+      const x=i*STEP+xMin-o.x,z=j*STEP+north-o.z,id=j*(nx+1)+i
       const u=Math.abs(c*x+s*z)-o.w/2,v=Math.abs(c*z-s*x)-o.d/2
       const d=Math.hypot(Math.max(0,u),Math.max(0,v))+Math.min(0,Math.max(u,v))
       if(d>STEP*2.35||surface.heights[id]<=0)continue
@@ -265,9 +264,42 @@ export function gradedSurface(m: Project, tracks: Map<Route, Track>) {
       const h=surface.heights[id]
       const blend=ease((d-STEP*1.12)/(STEP*1.23))
       const graded=lerp(floor,h,blend)
-      padHeights[id]=Number.isFinite(top[id]) ? Math.min(h,graded) : graded
+      padHeights[id]=Number.isFinite(top[id]) ? h : graded
     }
   }
   surface.heights=padHeights
+  const walkways = paths ? m.routes.filter(r => r.kind === 'foot' || r.kind === 'bike') : []
+  if (paths && walkways.length) {
+    const adjusted = padHeights.slice()
+    const touched = new Float64Array(padHeights.length).fill(Infinity)
+    for (const r of walkways) {
+      const { profile } = pathProfile(surface, r)
+      paths.set(r, profile)
+      if (r.stairs === 'manual') continue
+      const radius = r.w / 2 + STEP * 1.65
+      for (let i = 1; i < profile.length; i++) {
+        const a = profile[i - 1], b = profile[i]
+        const dx = b.x - a.x, dz = b.z - a.z, run = b.length - a.length
+        if (run < .001) continue
+        for (let j = index(Math.min(a.z, b.z) - radius); j <= index(Math.max(a.z, b.z) + radius); j++) {
+          for (let k = col(Math.min(a.x, b.x) - radius); k <= col(Math.max(a.x, b.x) + radius); k++) {
+            const id = j * (nx + 1) + k
+            const h = padHeights[id]
+            if (h <= 0 || top[id] < Infinity || best[id] <= STEP) continue
+            const x = k * STEP + xMin - a.x, z = j * STEP + north - a.z
+            const along = (x * dx + z * dz) / run
+            const across = (z * dx - x * dz) / run
+            const margin = Math.hypot(Math.max(0, Math.abs(across) - r.w / 2), along - clamp(along, 0, run))
+            if (margin >= radius - r.w / 2 || margin >= touched[id]) continue
+            touched[id] = margin
+            const weight = ease((margin - STEP * .95) / (STEP * .7))
+            const level = lerp(a.y, b.y, clamp(along / run)) - .19
+            adjusted[id] = lerp(clamp(level, h - 4.5, h + 3.5), h, weight)
+          }
+        }
+      }
+    }
+    surface.heights = adjusted
+  }
   return surface
 }

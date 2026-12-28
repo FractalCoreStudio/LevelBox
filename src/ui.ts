@@ -1,5 +1,11 @@
-import { boundsOf } from './model'
+import { connections as nearbyLines,stationOwner,type endpointStations } from './hubs'
+import { platforms, stationName } from './railway'
+import { N, boundsOf, nearest, neighbors, plotsOf, crops, meadows, isPlot } from './model'
+import { degrees } from './transform'
 import {
+  Anchor, Car, Ship, Plane, Paintbrush, Waypoints,
+  PenTool,
+  Wheat, Flower2, Shrub, Scissors, MoveDiagonal2, GitBranch, MoveRight, CornerUpRight,
   ScanLine,
   TreePalm,
   CircleDashed,
@@ -91,7 +97,7 @@ import {
 } from 'lucide'
 import type { IslandPreview, IslandShape, IslandRecipe } from './island'
 import { roadProfile } from './network'
-import { tunnelIssue } from './tunnels'
+import { boreMinimum,tunnelIssue,boreRailSpan } from './tunnels'
 import type { Entrance } from './access'
 import { faces } from './model'
 import { dwelling, destination, jobs } from './people'
@@ -126,37 +132,42 @@ import {
 import { layers, type Layer } from './geometry'
 
 const road: IconNode = [['path', { d: 'M3 21 7 3M21 21 17 3M12 3v3m0 4v4m0 4v3' }]]
+const isle:IconNode=[['path',{d:'M2 19Q11 12 22 19M2 22q3-2 6 0t6 0t6 0M12 16Q12 8 8 6M2 10Q2 4 8 6Q10 1 16 4L11 7Q17 6 18 12L9 7L6 13L7 7Z'}]]
 export const groups = {
   select: ['Auswählen', MousePointer2, 'V'],
   pan: ['Verschieben', Hand, 'H'],
   terrain: ['Gelände', Mountain, 'G'],
-  water: ['Gewässer', Waves, 'W'],
-  island: ['Inselgenerator', TreePalm, 'I'],
-  road: ['Straßen & Wege', road, 'S'],
-  rail: ['Bahn & Haltestellen', TramFront, 'B'],
-  building: ['Gebäude & Parken', Building2, 'D'],
+  water: ['Gewässer', Waves, 'U'],
+  island: ['Inselgenerator', isle, 'I'],
+  road: ['Straßen & Wege', road, 'L'],
+  rail: ['Bahn & Bahnhöfe', TramFront, 'B'],
+  building: ['Gebäude & Parken', Building2, 'J'],
   people: ['Charaktere', UsersRound, 'N'],
   forest: ['Vegetation', Trees, 'F'],
   square: ['Plätze & Stege', Landmark, 'P'],
   erase: ['Radierer', Eraser, 'E'],
 } satisfies Record<string, [string, IconNode, string]>
+import {zoneLabels} from './landscape'
 export type Tool = keyof typeof groups
 export const subtools = {
   select: [],
   pan: [],
   island: [],
-  terrain: ['raise', 'lower', 'level', 'soften', 'rough', 'terrace'],
-  water: ['lake', 'river', 'riverEdit', 'coastIn', 'coastOut', 'shore'],
-  road: ['road', 'tunnel', 'foot', 'bike'],
-  rail: ['rail', 'stop', 'station'],
-  building: ['house', 'tower', 'shop', 'parking', 'fuel', 'konbini'],
+  terrain: ['raise', 'lower', 'level', 'soften', 'rough', 'terrace','ridge'],
+  water: ['lake', 'river', 'riverEdit','harbor','beachPaint', 'coastIn', 'coastOut', 'shore'],
+  road: ['road', 'tunnel', 'foot', 'bike','trail','block'],
+  rail: ['rail', 'station', 'stop'],
+  building: ['house', 'tower', 'shop', 'parking', 'fuel', 'konbini','lots'],
   people: [],
-  forest: ['forest', 'tree'],
+  forest: ['forest', 'tree', 'field', 'meadow', 'hedge', 'prune','woods','grassland','clearing'],
   square: ['plaza', 'pier', 'lamp', 'bench', 'signpost', 'rock'],
   erase: ['erase', 'clear'],
 } as const
 export type Mode = (typeof subtools)[Tool][number]
 export const names: Record<Mode, [string, IconNode]> = {
+  lots:['Bebauung',Paintbrush],beachPaint:['Strand',TreePalm],
+  ridge:['Gebirge',MountainSnow],woods:['Waldfläche',Trees],grassland:['Wiesenfläche',Flower2],clearing:['Lichtung',Scissors],
+  trail:['Naturwege',Footprints],block:['Baublock',SquareDashed],
   raise: ['Anheben', ArrowUpFromLine],
   lower: ['Absenken', ArrowDownToLine],
   level: ['Ebnen', AlignCenterVertical],
@@ -188,6 +199,11 @@ export const names: Record<Mode, [string, IconNode]> = {
   shop: ['Laden', Store],
   tree: ['Baum', TreePine],
   forest: ['Wald', Trees],
+  harbor:['Hafen',Anchor],
+  field: ['Feld', Wheat],
+  meadow: ['Wiese', Flower2],
+  hedge: ['Hecke', Shrub],
+  prune: ['Auslichten', Scissors],
   plaza: ['Platz', Square],
   pier: ['Steg', Fence],
   erase: ['Einzeln', MousePointer2],
@@ -199,7 +215,7 @@ export const dims = {
   line: 'dash' as 'dash' | 'double' | 'solid' | 'off',
   crosswalk: true,
   arrows: true,
-  lamps: false,
+  lamps: false,signals:false,lightFrom:0,lightTo:100,
   limit: 50,
   textures: {} as Profile['textures'],
   architecture: 'modern' as keyof typeof styles,
@@ -222,8 +238,20 @@ export const dims = {
   d: 18,
   h: 14,
   rotate: 0,
+  assetScale: 1,
+  crop: 'grain' as keyof typeof crops,
+  meadow:'wild' as keyof typeof meadows,
+  rowGap:4, cover:75,
+  canopy:'mixed',
+  boreTracks:1,interior:'road' as 'road'|'rail',tunnelWays:'none' as 'none'|'foot'|'bike'|'both',openCuts:false,autoConnect:true,
+  addStreet:false,lotKind:'mixed' as 'mixed'|'house'|'shop',
+  rise:80,spread:105,areaCover:75,waySeed:28471,branches:2,benches:true,
+  trail:'hike' as 'hike'|'dirt',automatic:true,blockKind:'park' as 'park'|'court'|'district'|'pond',replaceLots:false,
+  pierLength:72,berths:4,breakwater:true,
+  treeSize:100, spacingTrees:7,
+  autoParking:false,autoBus:false,autoAccess:true,
   sides: 'off',
-  smooth: true,
+  smooth: false,
   align: true,
   railLeft: 'none' as Lane,
   railRight: 'none' as Lane,
@@ -240,6 +268,9 @@ export const dims = {
   parkAngle: 45,
   lanes: 2,
   tracks: 1,
+  railSpeed: 80,
+  cars: 3,
+  dwell: 8,
   branch: false,
 }
 export function icon(shape: IconNode, size = 18) {
@@ -263,8 +294,8 @@ export function mount() {
   el('header').innerHTML = `<div class="brand"><img src="/mark.svg" alt="" width="31">Level Box</div>${div}
  <button data-a="project" class="project"><span id="project-name"></span>${icon(ChevronDown, 15)}</button>
  <span id="saved" data-tip="Lokal gespeichert">${icon(CheckCheck, 17)}</span>
- <div id="modes"><button data-a="2d">${icon(MapIcon, 17)}2D</button><button data-a="3d" class="current">${icon(Box, 17)}3D</button><button data-a="walk" data-tip="Begehen · Tab" aria-label="Begehen">${icon(PersonStanding, 18)}</button>
- <button data-a="look" data-tip="Ansicht & Tageszeit" aria-label="Ansicht & Tageszeit">${icon(Palette, 17)}<span id="look-name">Natur</span>${icon(ChevronDown, 14)}</button>
+ <div id="modes"><button data-a="2d">${icon(MapIcon, 17)}2D</button><button data-a="3d" class="current">${icon(Box, 17)}3D</button><button data-a="travel" data-tip="Begehen, Flug & Fahrzeuge" aria-label="Begehen und Verkehrsmittel">${icon(PersonStanding, 18)}</button>
+ <button data-a="look" data-tip="Ansicht & Tageszeit" aria-label="Ansicht & Tageszeit">${icon(Palette, 17)}<span id="look-name">Topografie</span>${icon(ChevronDown, 14)}</button>
  <button data-a="time" data-tip="Sonnenstand & Tageslauf" aria-label="Tageszeit">${icon(Sun, 16)}<span id="clock">14:00</span></button></div>
  <div class="spacer"></div>
  <div id="history">${btn('undo', Undo2, 'Rückgängig · Strg Z')}${btn('redo', Redo2, 'Wiederholen · Strg Y')}</div>${div}
@@ -272,14 +303,25 @@ export function mount() {
  <button class="action primary" data-a="export">${icon(Download, 17)}<span>Exportieren</span>${icon(ChevronDown, 15)}</button>`
   el('main').insertAdjacentHTML(
     'beforeend',
-    `<div id="walk-help" class="surface">WASD · Umschauen mit Ziehen · Shift zum Laufen <button data-a="exitwalk">Zurück · Esc</button></div><div id="legend" class="surface"></div>`,
+    `<div id="walk-help" class="surface">WASD · Umschauen mit Ziehen · Shift zum Laufen <button data-a="exitwalk">Zurück · Esc</button></div><div id="legend" class="surface">Höhenlinien · 10 m</div><button hidden id="island-ok" class="primary" data-a="island-confirm" aria-label="Insel bestätigen">${icon(Check,19)} Insel übernehmen</button>`,
   )
-  el('#tools').innerHTML = Object.entries(groups)
+  el('main').insertAdjacentHTML('beforeend',
+    '<div id="train-hud" hidden class="surface">' +
+    btn('train-follow',LocateFixed,'Kamera folgt dem Zug') +
+    '<div><strong></strong><small></small></div>' +
+    '<button data-a="train-rate" data-tip="Bahntempo der Vorschau" aria-label="Bahntempo der Vorschau">1×</button>' +
+    btn('train-next',ChevronRight,'Nächster Zug') + btn('train-close',X,'Zuganzeige schließen') + '</div>')
+  el('#tools').insertAdjacentHTML('afterend', '<nav id="quick" class="surface" aria-label="Schnellwerkzeuge"></nav>')
+  el('#tools').addEventListener('scroll', positionQuick, { passive: true })
+  window.addEventListener('resize', positionQuick)
+  const sorted:Tool[]=['select','pan','terrain','water','island','forest','road','rail','building','square','people','erase']
+  el('#tools').innerHTML = sorted.map(k=>[k,groups[k]] as const)
     .map(
       ([k, [name, g, key]], i) =>
-        `${[2, 11].includes(i) ? div : ''}${btn('tool-' + k, g, name + ' · ' + key, '', 21)}`,
+        `${[2,6,8,11].includes(i) ? div : ''}${btn('tool-' + k, g, name + ' · ' + key, '', 21)}`,
     )
     .join('')
+  el('#viewbar').insertAdjacentHTML('beforebegin','<nav id="curvebar" hidden class="surface" aria-label="Kurve bearbeiten"></nav>')
   el('#viewbar').innerHTML =
     `${btn('grid', Grid3X3, 'Raster ein- oder ausblenden', 'on')}${btn('snap', Magnet, 'Einrasten am 10er-Raster und an Straßen')}${btn('xray', ScanLine, 'Tunnel · X-Ray (X)')}${div}
  ${btn('out', Minus, 'Verkleinern')}<button id="zoom" data-a="zoom" data-tip="Auf 100 % zoomen">100%</button>${btn('in', Plus, 'Vergrößern')}${div}${btn('fit', Maximize, 'Karte einpassen · 0')}`
@@ -313,6 +355,9 @@ export function range(
   im?: IconNode,
   scale = 1,
 ) {
+  // A proportional transform can move a measurement outside its usual slider range.
+  min=Math.min(min,value)
+  max=Math.max(max,value)
   return `<label class="range"><span>${im ? icon(im, 16) : ''}${label}<output>${+(value * scale).toFixed(1)}${unit}</output></span>
  <input aria-label="${label}" data-k="${key}" data-unit="${unit}" data-scale="${scale}" type="range" min="${min}" max="${max}" value="${value}" style="--pct:${((value - min) / (max - min)) * 100}%"></label>`
 }
@@ -342,20 +387,54 @@ export function generator(s: Settings,m:Project) {
  <div class="line"><label for="seed">Seed</label><div class="seed"><input type="number" aria-label="Seed" id="seed" data-k="seed" min="0" max="999999" value="${s.seed}">${btn('dice', Dices, 'Zufälliger Seed', '', 17)}</div></div></div>
  <div class="params">
  ${s.land === 'flat' ? '' : range('Geländehöhe', 'relief', s.relief, 0, 100, '%', Mountain)}
+ ${range('Grundhöhe','datum',s.datum??12,3,80,' m',undefined,s.size/1000)}
+ ${s.land==='coast'?range('Strandbreite','coastWidth',s.coastWidth??52,4,150,' m',undefined,s.size/1000)+range('Klippenanteil','cliffs',s.cliffs??18,0,100,'%'):''}
+ ${s.land==='flat'?'':toggle('Gebirge als Bézierkurven','ranges',s.ranges!==false)}
  ${range('Wasserstand', 'water', s.water, 0, 100, '%', Waves)}
  ${range('Walddichte', 'density', s.density, 0, 100, '%', Trees)}
  ${toggle('Straßen & Gebäude', 'town', s.town)}
+ ${s.town ? toggle('Parkplätze an Läden & Türmen','autoLots',s.autoLots!==false) : ''}
  ${s.town ? fold('region', 'Region & Architektur', choice('Land', 'country', s.country ?? 'de', regions) + choice('Baustil', 'styleSet', s.styleSet ?? 'modern', styles)) : ''}
  </div>${textBtn('generate', RotateCw, 'Neu generieren', 'primary full')}${textBtn('quests', RouteIcon, 'Questlinien', 'secondary full')}
-  <div class="lb-tiles"><div class="line"><strong>Karte erweitern</strong><small>${b.count*m.settings.size} × ${m.settings.size} m</small></div>
-  <div class="lb-strip">${Array.from({length:b.count},(_,i)=>'<span class="'+(i===(m.tiles?.left??0)?'origin':'')+'">'+(i===(m.tiles?.left??0)?'Start':i+1)+'</span>').join('')}</div>
-  ${b.count<5?'<div class="lb-pair"><button class="action secondary" data-a="tile-left">+ Links</button><button class="action secondary" data-a="tile-right">Rechts +</button></div>':'<small>Fünf Kacheln erreicht</small>'}
-  <small>Jeweils ${m.settings.size} m ergänzen. Strg Z macht die Erweiterung rückgängig.</small></div>`
+  <div class="lb-tiles"><div class="line"><strong>Kacheln</strong><small>${b.cols*m.settings.size} × ${b.rows*m.settings.size} m</small></div>
+  ${plotMap(m)}
+  <small>${b.count>=9?'Neun Kacheln erreicht.':'Rechtsklick für Biom und Ausstattung. Freies Feld wählen · + erweitert die Karte. Strg Z macht die Erweiterung rückgängig.'}</small></div>`
+}
+export function tilePanel(s:Settings&{trees?:boolean;roads?:boolean;houses?:boolean},exists:boolean){
+  return '<div class="menuhead">'+(exists?'Kachel neu generieren':'Kachel hinzufügen')+'</div>'+
+    choice('Biom','tileLand',s.land,{coast:'Küste',mountains:'Berge',valley:'Tal',flat:'Ebene'})+
+    '<div class="line"><label>Seed</label><div class="seed"><input type="number" min="0" max="999999" id="tileSeed" value="'+s.seed+'">'+btn('tile-dice',Dices,'Neuer Seed')+'</div></div>'+
+    range('Relief','tileRelief',s.relief,0,100)+range('Wasser','tileWater',s.water,0,100)+
+    range('Walddichte','tileDensity',s.density,0,100)+
+    toggle('Vegetation','tileTrees',s.trees!==false)+toggle('Straße','tileRoads',!!s.roads)+toggle('Häuser an Straße','tileHouses',s.houses!==false)+
+    '<p class="hint">Gemeinsame Kanten und eigene Objekte bleiben erhalten. Gelände im Inneren wird ersetzt. Strg Z macht den Schritt rückgängig.</p>'+
+    textBtn('tile-apply',Check,exists?'Neu generieren':'Kachel hinzufügen','primary full')
+}
+function plotMap(m:Project){
+  const free=neighbors(m),taken=plotsOf(m),b=boundsOf(m)
+  const left=m.tiles?.left??0,top=m.tiles?.top??0
+  const cells=Array.from({length:(b.cols+2)*(b.rows+2)},(_,i)=>{
+    const x=i%(b.cols+2)-1-left,z=Math.floor(i/(b.cols+2))-1-top
+    if(free.some(([u,v])=>u===x&&v===z)){
+      const label='Kachel hinzufügen · '+(z<0?-z+' Nord ':z>0?z+' Süd ':'')+(x<0?-x+' West':x>0?x+' Ost':'')
+      return '<button aria-label="'+label+'" title="'+label+'" data-a="plot:'+x+':'+z+'">+</button>'
+    }
+    if(!taken.some(([u,v])=>u===x&&v===z))return '<i></i>'
+    // Show real terrain samples. The marker identifies the origin in any footprint.
+    const pixels=[]
+    for(let j=0;j<12;j++)for(let k=0;k<12;k++){
+      const h=m.heights[((z+top)*N+Math.floor((j+.5)*N/12))*(b.nx+1)+(x+left)*N+Math.floor((k+.5)*N/12)]
+      pixels.push('<rect x="'+k+'" y="'+j+'" width="1.1" height="1.1" fill="'+(h<0?'#5187ac':h>70?'#b6b9a2':h>22?'#8ba16e':'#547848')+'"/>')
+    }
+    return '<button class="plot-existing" data-a="regen:'+x+':'+z+'" title="Neu generieren · Rechtsklick für Einstellungen" aria-label="Kachel '+x+', '+z+' neu generieren"><svg class="thumb" viewBox="0 0 12 12">'+pixels.join('')+'</svg><b>'+icon(RotateCw,18)+'</b></button>'
+  })
+  return '<div class="plot-map" style="--cols:'+(b.cols+2)+'" aria-label="Kacheln, Norden oben">'+cells.join('')+'</div>'
 }
 const layerIcons = {
   terrain: Mountain,
   water: Waves,
   road,
+  harbor:Anchor,
   paths: Footprints,
   rail: TrainTrack,
   buildings: Building2,
@@ -381,6 +460,12 @@ function sideOptions(v: { left?: Lane; right?: Lane }) {
   const quick = (k: Lane, label: string) =>
     `<button data-a="edges-${k}" class="${v.left === k && v.right === k ? 'picked' : ''}">${label}</button>`
   return `<div class="road-sides"><strong>Seitenwege</strong><div class="edge-buttons">${quick('none', 'Ohne')}${quick('foot', 'Gehwege')}${quick('both', 'Rad + Fuß')}</div>${choice('Links', 'left', v.left ?? 'none', lanes)}${choice('Rechts', 'right', v.right ?? 'none', lanes)}</div>`
+}
+function furniture(v:Partial<Route>){
+ return fold('lighting','Laternen & Ampeln',
+   toggle('Laternen am Rand','lamps',!!v.lamps)+toggle('Ampeln an Kreuzungen','signals',!!v.signals)+
+   range('Von','lightFrom',v.lightFrom??0,0,100,'%')+range('Bis','lightTo',v.lightTo??100,0,100,'%')+
+   '<p class="hint">Abschnitt entlang der Kurve in Zeichenrichtung. Ampeln erscheinen an Einmündungen und Kreuzungen.</p>')
 }
 function networkOptions(mode: 'road' | 'rail', v: Partial<Route>, creating = false) {
   const rail = mode === 'rail'
@@ -435,7 +520,8 @@ function networkOptions(mode: 'road' | 'rail', v: Partial<Route>, creating = fal
           }),
       )
   const profile = rail
-    ? ''
+    ? range('Zugtempo',creating?'railSpeed':'limit',creating?dims.railSpeed:v.limit??80,15,160,' km/h') +
+      range('Wagen pro Zug','cars',v.cars??3,1,6,'')
     : choice('Land', 'region', v.region ?? 'de', regions) +
       fold(
         'mark',
@@ -449,9 +535,8 @@ function networkOptions(mode: 'road' | 'rail', v: Partial<Route>, creating = fal
             off: 'Keine',
           }) +
           toggle('Richtungspfeile', 'arrows', v.arrows ?? true) +
-          toggle('Zebrastreifen', 'crosswalk', v.crosswalk ?? true) +
-          toggle('Straßenlaternen', 'lamps', v.lamps ?? false),
-      ) +
+          toggle('Zebrastreifen', 'crosswalk', v.crosswalk ?? true),
+      ) + furniture(v) +
       fold(
         'materials',
         'Texturen & Profile',
@@ -504,13 +589,34 @@ function riverSettings(r: Partial<Route>, scale: number) {
     (r.shore==='sand'?range('Strandbreite','beach',r.beach??12,1,80,' m',undefined,scale):'')
   )
 }
+export function editorMode(o:Entity):Mode {
+ if('points' in o){
+   if(o.trail)return 'trail'
+   if(o.shape)return o.shape==='ridge'||o.shape==='woods'||o.shape==='grassland'||o.shape==='clearing'?o.shape:'block'
+ }
+ return o.kind
+}
+function waySeed(seed:number){
+ return '<div class="line"><label for="waySeed">Seed</label><div class="seed"><input type="number" id="waySeed" data-k="waySeed" min="0" max="999999" value="'+seed+'">'+btn('way-dice',Dices,'Neuer Seed','',17)+'</div></div>'
+}
+function tunnelControls(v:Partial<Route>,scale:number,draft=false){
+  return choice('Innenraum','interior',v.interior??'road',{road:'Fahrbahn',rail:'Gleise'})+
+    (v.interior==='rail'?choice('Gleise','boreTracks',String(boreRailSpan(v).count),{1:'Eingleisig',2:'Zweigleisig',3:'Dreigleisig',4:'Viergleisig'}):'')+
+    choice('Nebenwege','tunnelWays',v.tunnelWays??'none',{none:'Keine',foot:'Gehweg',bike:'Radweg',both:'Geh- und Radweg'})+
+    range('Breite','w',Math.max(boreMinimum(v),v.w??16),boreMinimum(v),56,' m',undefined,scale)+
+    toggle('Offene Abschnitte','openCuts',!!v.openCuts)+
+    (v.openCuts?'<small class="hint">Lichtöffnungen ab 42 Karteneinheiten Länge.</small>':'')+
+    (draft?toggle('Portale automatisch verbinden','autoConnect',dims.autoConnect):
+      textBtn('connect-portals',Magnet,'An Netz anschließen','secondary full')+
+      '<div class="portal-walk">'+textBtn('portal-a',PenTool,'Ab A zeichnen','secondary')+textBtn('portal-b',PenTool,'Ab B zeichnen','secondary')+'</div>')
+}
 export function toolOptions(
   tool: Tool,
   mode: Mode,
   started: boolean,
   scale: number,
   map: Project,
-  xray = false,
+  xray = false,count=0,
 ) {
   const spec = subtools[tool]
     .map(
@@ -522,7 +628,43 @@ export function toolOptions(
   const size = () => range('Pinselradius', 'radius', dims.radius, 12, 160, ' m', undefined, scale)
   const width = () => range('Breite', 'w', dims.w, 6, 56, ' m', undefined, scale)
   let hint = 'Klicke zum Platzieren. Mit R drehst du das Objekt.'
-  if (mode === 'riverEdit') {
+  if(mode==='lots'){
+    content+=size()+choice('Gebäude','lotKind',dims.lotKind,{mixed:'Gemischt',house:'Wohnhäuser',shop:'Läden'})+toggle('Neue Straße mitzeichnen','addStreet',dims.addStreet)
+    hint='Über Straßenränder streichen, um freie Grundstücke zu bebauen. Mit neuer Straße einen Verlauf auf freiem Land ziehen.'
+  }else if(mode==='beachPaint'){
+    content+=size()+range('Strandbreite','beach',dims.beach,4,80,' m',undefined,scale)+range('Stärke','power',dims.power,5,100,'%')
+    hint='An der Küste entlang malen. Der Pinsel modelliert flache Sandufer. Mit Land und Abtragen versetzt du die Wasserlinie.'
+  }else if(['ridge','grassland','woods','clearing','block'].includes(mode)){
+    const list=(map.shapes??[]).filter(s=>editorMode(s)===mode)
+    const ridge=mode==='ridge'
+    if(mode==='block'){
+      content+=choice('Nutzung','blockKind',dims.blockKind,{park:'Park',district:'Viertel',court:'Platz',pond:'See'})+
+        toggle('Automatische Häuser ersetzen','replaceLots',dims.replaceLots)
+      hint='Klicke in eine von Straßen umschlossene Fläche. Handplatzierte Häuser und verknüpfte Ziele bleiben erhalten.'
+    }else{
+      if(ridge)content+=range('Höhe','rise',dims.rise,2,340,' m',undefined,scale)+range('Flankenradius','spread',dims.spread,15,350,' m',undefined,scale)
+      if(mode==='woods'||mode==='grassland')content+=range('Dichte','areaCover',dims.areaCover,5,100,'%')
+      hint=ridge?'Zeichne den Kamm. Ziehe beim Setzen für die Krümmung. Nach dem Abschluss kannst du jeden Gipfel einzeln ändern.':
+        mode==='clearing'?'Zeichne eine Aussparung in Wald oder Wiese. Verschieben oder Löschen stellt die Bepflanzung wieder her.':
+        'Mindestens drei Anker setzen. Ziehen formt die Kurve. Klicke den ersten Punkt zum Schließen. Mit Lichtung sparst du Inseln aus.'
+      if(started)content+=textBtn('finish',Check,ridge?'Kamm übernehmen':'Fläche schließen','primary full')+textBtn('cancel',X,'Abbrechen','secondary full')
+    }
+    if(list.length)content+='<div class="lines">'+list.map((r,i)=>textBtn('zone-'+map.shapes!.indexOf(r),Spline,zoneLabels[r.shape!]+' '+(i+1)+' · '+r.knots!.length+' Punkte','secondary full')).join('')+'</div>'
+  }else if(mode==='trail'){
+    content+='<div class="trail-mode" role="group" aria-label="Weg zeichnen">'+
+      '<button data-a="trail-auto" aria-pressed="'+dims.automatic+'">'+icon(GitBranch,16)+' Wegnetz</button>'+
+      '<button data-a="trail-manual" aria-pressed="'+!dims.automatic+'">'+icon(PenTool,16)+' Bézier</button></div>'+
+      choice('Belag','trail',dims.trail,{dirt:'Feldweg',hike:'Wanderweg'})+range('Breite','w',dims.w,1,7,' m',undefined,scale)
+    if(dims.automatic){
+      content+=waySeed(dims.waySeed)+range('Nebenwege','branches',dims.branches,0,6,'')+
+        '<div class="lb-line"><strong>'+(count===0?'1 · Start wählen':count===1?'2 · Ziel oder Zwischenstopp wählen':count+' Punkte · letzter Punkt ist das Ziel')+'</strong><small>Auf Gebäude klicken für einen Zugang. Klicke in einen Wald für eine Durchquerung.</small></div>'
+      const forests=(map.shapes??[]).filter(s=>s.shape==='woods')
+      if(forests.length)content+=forests.map((r,i)=>textBtn('via-'+map.shapes!.indexOf(r),Trees,'Über Wald '+(i+1),'secondary full')).join('')
+    }else content+=toggle('Tangenten automatisch glätten','smooth',dims.smooth)
+    content+=toggle('Bänke am Weg','benches',dims.benches)
+    hint=dims.automatic?'Start, Zwischenziele und zuletzt das Ziel anklicken. Ziehen setzt keine Griffe. Enter berechnet das Wegenetz. Alle Abschnitte bleiben einzeln editierbar.':'Punkte anklicken und ziehen für echte Béziergriffe. Enter schließt den Weg ab.'
+    if(started)content+=textBtn('finish',Check,dims.automatic?'Wegenetz berechnen':'Weg übernehmen','primary full')+textBtn('cancel',X,'Abbrechen','secondary full')
+  }else if (mode === 'riverEdit') {
     const existing = map.routes.filter((r) => r.kind === 'river')
     content += existing
       .map((r, i) =>
@@ -541,9 +683,12 @@ export function toolOptions(
       : existing.length
         ? 'Wähle einen Fluss hier oder auf der Karte. Ziehe die türkisen Griffe am Ufer nach außen oder innen.'
         : 'Zeichne zuerst mit „Fluss“ einen Verlauf. Ältere Höhenfelder enthalten keine Flusspunkte.'
-  } else if (Object.hasOwn(brushes, mode) || mode === 'forest' || mode === 'clear') {
+  } else if (Object.hasOwn(brushes, mode) || mode === 'forest' || mode === 'prune' || mode === 'clear') {
     content += size()
-    if (mode === 'forest') content += range('Pflanzdichte', 'power', dims.power, 1, 100)
+    if (mode === 'forest') content += treeMix() + range('Pflanzdichte', 'power', dims.power, 1, 100) +
+      range('Mindestabstand', 'spacingTrees', dims.spacingTrees, 3, 26, ' m',undefined,scale) +
+      range('Baumgröße', 'treeSize', dims.treeSize, 40, 180)
+    if (mode === 'prune') content += range('Entfernen', 'power', dims.power, 1, 100)
     if (Object.hasOwn(brushes, mode))
       content +=
         range('Stärke', 'power', dims.power, 1, 100) +
@@ -570,13 +715,18 @@ export function toolOptions(
                 : mode === 'lake'
                   ? 'Male die Wasserfläche mit gedrückter Maustaste ins Gelände.'
                   : 'Klicke oder ziehe den Pinsel über die Karte.'
+    if (mode === 'prune') hint = 'Entfernt nur Bäume. Gebäude und angelegte Flächen bleiben erhalten.'
     if (mode === 'soften') hint = 'Gleiche scharfe Kanten und kleine Höhenunterschiede aus.'
     if (mode === 'rough') hint = 'Male unregelmäßige Bodenwellen. Mehrere Striche verstärken das Relief.'
     if (mode === 'terrace')
       hint = 'Forme ebene Stufen am Hang. Die Stufenhöhe wird ab dem Wasserspiegel gemessen.'
+  } else if(mode==='harbor'){
+    content+=range('Steglänge','pierLength',dims.pierLength,28,180,' m',undefined,scale)+
+      range('Stegpaare','berths',dims.berths,1,8,'')+toggle('Wellenbrecher','breakwater',dims.breakwater)
+    hint='Vom flachen Ufer ins Wasser ziehen oder die Richtung per Klick suchen lassen. Der Hafen setzt nur Abschnitte mit Platz. Mit V kannst du jeden Steg bearbeiten.'
   } else if (mode === 'tunnel') {
     content +=
-      width() +
+      tunnelControls(dims,scale,true) +
       toggle('X-Ray · X', 'xray', xray) +
       `<div class="portal-steps"><span class="${started ? '' : 'active'}"><b>A</b> Eingang</span><i></i><span class="${started ? 'active' : ''}"><b>B</b> Ausgang</span></div><div id="tunnel-profile"></div>`
     hint = started
@@ -588,12 +738,13 @@ export function toolOptions(
       (mode === 'river'
         ? range('Breite', 'w', dims.w, minWidth, maxWidth, ' m', undefined, scale) +
           riverSettings(dims, scale)
-        : mode === 'foot' || mode === 'bike'
+        : mode === 'foot' || mode === 'bike' || mode==='pier'
           ? range('Breite', 'w', dims.w, 1, 16, ' m', undefined, scale)
-          : width()) + toggle('Kurven glätten', 'smooth', dims.smooth)
+          : width()) + toggle('Automatische Tangenten', 'smooth', dims.smooth)
     if (mode === 'road' || mode === 'rail') content += networkOptions(mode, dims, true)
     if (mode === 'rail') content += sideOptions({ left: dims.railLeft, right: dims.railRight })
     if (mode === 'foot') content += stairsOptions(dims)
+    if(mode==='foot'||mode==='bike')content+=furniture(dims)
     if (mode === 'road')
       content +=
         sideOptions(dims) +
@@ -604,42 +755,48 @@ export function toolOptions(
           mixed: 'Gemischt',
         }) +
         choice('Baustil', 'architecture', dims.architecture, styles)
-    hint = 'Klicke für einzelne Punkte oder ziehe eine Linie. Mit Doppelklick oder Enter abschließen.'
-    if (mode === 'foot' || mode === 'bike') hint = 'Punkte setzen und Enter drücken oder einen Weg ziehen.'
+    hint = 'Klicken setzt einen Anker. Halten und ziehen formt die Kurve. Enter oder Doppelklick schließt ab.'
     if (mode === 'foot' && dims.stairs === 'manual') hint += ' Die Zusatzhöhe steigt in Zeichenrichtung an.'
-    if (mode === 'road')
-      hint = 'Links und rechts gelten in Zeichenrichtung. Ziehen oder Punkte setzen und Enter drücken.'
-    if ((mode === 'road' || mode === 'rail') && dims.branch)
-      hint = 'Nahe der vorhandenen Strecke starten und den Abzweig zeichnen. Der erste Punkt rastet ein.'
-    if (mode === 'river')
-      hint =
-        'Setze Punkte und drücke Enter oder ziehe eine Linie. Danach kannst du die Breite an jedem Punkt direkt am Ufer ziehen.'
+    if (mode === 'road') hint += ' Links und rechts gelten in Zeichenrichtung.'
+    if ((mode === 'road' || mode === 'rail') && dims.branch) hint += ' Starte auf der vorhandenen Strecke.'
+    if(mode==='river'){
+      const label=!count?'Quelle setzen':count===1?'Zweiten Knoten setzen':count+' Knoten · Enter zum Abschließen'
+      content='<div class="lb-line"><strong>Flusslauf · '+label+'</strong><small>Jeder Klick setzt einen Knoten. Ziehen biegt die Verbindung. Das blaue Band zeigt die Breite.</small></div>'+content
+      hint='Zeichne von der Quelle zur Mündung. Nach dem Abschluss steuerst du die Breite an den türkisen Griffen.'
+    }
     if (started)
       content +=
         textBtn('finish', Check, 'Linie abschließen', 'primary full') +
         textBtn('cancel', X, 'Abbrechen', 'secondary full')
   } else if (mode === 'erase')
     hint = 'Klicke auf ein Objekt oder einen Streckenabschnitt, um ihn zu löschen.'
-  else {
+  else if (isPlot(mode)) {
+    content += transformBar(dims) + plantingOptions(mode, dims,scale)
+    hint = mode==='hedge' ? 'Ziehe vom Anfang bis zum Ende der Hecke. Ein Klick setzt die angezeigte Länge.' :
+      'Ziehe die Fläche zwischen zwei Ecken auf oder klicke für die angezeigte Größe. Drehung und Größe bleiben bearbeitbar.'
+  } else {
+    content += transformBar(dims)
+    if(mode==='tree') content+=treeMix()
     content += dimensions(dims, mode as Item['kind'], scale)
     if (tool === 'building') content += architecture(undefined, undefined, mode)
-    if (['parking', 'fuel', 'konbini', 'station', 'stop'].includes(mode)) {
-      content += toggle(
-        mode === 'station'
-          ? 'An Gleis ausrichten'
-          : mode === 'stop'
-            ? 'An Strecke ausrichten'
-            : 'An Straße ausrichten',
-        'align',
-        dims.align,
-      )
+    if (['parking', 'fuel', 'konbini', 'stop'].includes(mode)) {
+      content += toggle(mode==='stop'?'An Strecke ausrichten':'An Straße ausrichten','align',dims.align)
       if (dims.align)
         hint = ['station', 'stop'].includes(mode)
           ? 'Zum Platzieren neben die Strecke klicken. Der Bahnsteig folgt beim Setzen ihrer Höhe.'
           : 'In Straßennähe zeigt die Einfahrt zur Fahrbahn. Klicke zum Platzieren.'
     }
   }
-  if (tool === 'forest') {
+  if (mode === 'station') {
+    content += range('Aufenthalt','dwell',dims.dwell,0,120,' s')
+    hint = 'Neben ein Gleis klicken. Die Seite bestimmt den Bahnsteig. Bei 0 s fahren die Züge durch.'
+    content+=toggle('Bushalt an Straße','autoBus',dims.autoBus)
+  }
+  if(['station','shop','house','tower','plaza'].includes(mode)){
+    content+=toggle('Zuweg und Treppe','autoAccess',dims.autoAccess)+toggle('Parkplatz an Straße','autoParking',dims.autoParking)
+  }
+  if (tool === 'rail' && !started) content += railPanel(map)
+  if (tool === 'forest' && ['forest','tree'].includes(mode)) {
     content += range('Max. Hangneigung', 'slopeLimit', map.settings.maxSlope ?? 32, 5, 50, '°')
     hint =
       'Gilt für alle Bäume auf der Karte. Bei niedrigerem Wert werden zu steil stehende Bäume entfernt. Strg Z macht das rückgängig.'
@@ -658,30 +815,50 @@ function dimensions(
       range('Höhe', 'h', d.h, 1, 18, ' m', undefined, scale) +
       range('Drehung', 'rotate', d.rotate, 0, 360, '°')
     )
+  if (k === 'station')
+    return range('Bahnsteiglänge','w',d.w,18,100,' m',undefined,scale) +
+      range('Tiefe','d',d.d,8,26,' m',undefined,scale) +
+      range('Dachhöhe','h',d.h,5,14,' m',undefined,scale) +
+      (('attached' in d && d.attached) || (!('kind' in d) && dims.align) ? '' : range('Drehung','rotate',d.rotate,0,360,'°'))
   const service = ['parking', 'fuel', 'konbini'].includes(k)
   let body = range('Breite', 'w', d.w, service ? 18 : 5, 80, ' m', undefined, scale)
   if (k !== 'tree') body += range('Tiefe', 'd', d.d, service ? 14 : 5, 80, ' m', undefined, scale)
   if (k !== 'plaza' && k !== 'parking')
     body += range('Höhe', 'h', d.h, service ? 6 : 4, service ? 20 : 126, ' m', undefined, scale)
-  if (k !== 'tree') body += range('Drehung', 'rotate', d.rotate, 0, 360, '°')
+  body += range('Drehung', 'rotate', d.rotate, 0, 360, '°')
   return body
 }
-export function editLine(r:Route,scale:number,side:string,magnet:boolean){
+function sectionButton(section?: number) {
+  return textBtn('section', Spline, section === undefined ? 'Abschnitt glätten' : 'Glätten abbrechen',
+    (section === undefined ? 'secondary' : 'primary') + ' full') +
+    (section === undefined ? '' : '<p class="hint">' +
+      (section < 0 ? 'Klicke den ersten Anker an.' : 'Von Punkt ' + (section + 1) + ' bis zum nächsten gewählten Anker.') + '</p>')
+}
+export function editLine(r:Route,scale:number,side:string,magnet:boolean, section?:number){
  const len=r.points.slice(1).reduce((d,v,i)=>d+Math.hypot(v.x-r.points[i].x,v.z-r.points[i].z),0)
  const snaps=['road','foot','bike','rail'].includes(r.kind)
  return '<div class="lb-line"><div class="line"><strong>Verlauf</strong><small>'+ (len*scale).toFixed(1)+' m</small></div>'+
-  (side?'<button class="action primary full" data-a="extend-done">Verlängern beenden</button><small>Nächsten Punkt auf der Karte setzen. Enter zum Abschließen.</small>':
-  '<div class="lb-pair"><button class="action secondary" data-a="extend-first">+ Am Anfang</button><button class="action secondary" data-a="extend-last">Am Ende +</button></div>')+
-  (snaps?snapOptions(magnet):'')+'</div>'
+  (side?'<button class="action primary full" data-a="extend-done">Verlängern beenden</button><small>Setze den nächsten Punkt. Esc bricht ab.</small>':
+  '<small>Endpunkt oder grünes Plus anklicken, um den nächsten Abschnitt zu wählen.</small>')+
+  (r.kind==='road'?'<small>Türkise Raute zieht die Kreuzung. Beim Heranzoomen lassen sich die Zufahrten einzeln formen.</small>':'')+sectionButton(section)+(snaps?snapOptions(magnet,r.kind==='rail'):'')+'</div>'
 }
-export function snapOptions(on:boolean){
- return '<button class="action secondary full lb-magnet '+(on?'enabled':'')+'" aria-pressed="'+on+'" data-a="magnet">'+icon(Magnet,15)+' Straßenfang '+(on?'an':'aus')+'</button>'
+export function snapOptions(on:boolean,rail=false){
+ return '<button class="action secondary full lb-magnet '+(on?'enabled':'')+'" aria-pressed="'+on+'" data-a="magnet">'+icon(Magnet,15)+(rail?' Gleisfang ':' Straßenfang ')+(on?'an':'aus')+'</button>'
 }
 export function selection(o: Entity, map: Project, active = 0, entrance?: Entrance, xray = false) {
   const scale = map.settings.size / 1000
+  if('points' in o&&o.shape){
+    const i=Math.min(active,o.knots!.length-1),k=o.knots![i]
+    const ridge=o.shape==='ridge'
+    return '<div class="lb-line"><strong>'+zoneLabels[o.shape]+' · Punkt '+(i+1)+' / '+o.knots!.length+'</strong><small>Griffe ziehen zum Formen. Mit Umschalt und Ziehen an einem Anker verschiebst du die gesamte Kurve.</small></div>'+
+      (ridge?range('Gipfel '+(i+1),'peak',k.peak??o.rise??80,0,460,' m',undefined,scale)+range('Flankenradius','w',o.w,15,350,' m',undefined,scale):
+       ['park','woods','grassland'].includes(o.shape)?range('Dichte','cover',o.cover??75,5,100,'%'):'')+
+      toggle('Automatische Tangenten','smooth',o.smooth!==false)+
+      textBtn('remove-knot',Minus,'Anker entfernen','secondary full')+textBtn('delete',Trash2,zoneLabels[o.shape]+' entfernen','danger full')
+  }
   if (o.kind === 'tunnel')
     return (
-      range('Breite', 'w', o.w, 6, 56, ' m', undefined, scale) +
+      tunnelControls(o,scale) +
       toggle('X-Ray · X', 'xray', xray) +
       `<div id="tunnel-profile">${tunnelProfile(map, o)}</div><p class="hint">Ziehe A oder B, um das Portal zu versetzen. Mit X siehst du alle Tunnel durch das Gelände.</p>` +
       `<div class="portal-walk">${textBtn('walk-a', Footprints, 'Ab A gehen', 'secondary')}${textBtn('walk-b', Footprints, 'Ab B gehen', 'secondary')}</div>` +
@@ -693,29 +870,54 @@ export function selection(o: Entity, map: Project, active = 0, entrance?: Entran
       i = Math.min(active, k.length - 1)
     return (
       `<div class="river-head">${icon(MoveHorizontal, 17)} Flussbreite <b>Punkt ${i + 1} / ${k.length}</b></div>` +
+      '<div class="lb-pair river-steps">'+textBtn('river-prev-node',Minus,'Zurück','secondary')+'<strong>'+(i+1)+' / '+k.length+'</strong>'+textBtn('river-next-node',Plus,'Weiter','secondary')+'</div>'+
+      '<div class="river-shapes">'+['Bach','Fluss','Strom'].map((v,j)=>'<button data-a="river-size-'+j+'">'+v+'</button>').join('')+'</div>'+
       range('Breite am Punkt', 'nodeWidth', k[i].width ?? o.w, minWidth, maxWidth, ' m', undefined, scale) +
       textBtn('equal-width', MoveHorizontal, 'Auf alle Punkte anwenden', 'secondary full') +
       riverSettings(o, scale) +
       toggle('Kurven glätten', 'smooth', o.smooth !== false) +
-      '<p class="hint">Ziehe die türkisen Griffe für die Breite. Weiße Punkte verschieben den Fluss, blaue Griffe formen die Kurve. Mit + fügst du Punkte ein.</p>' +
+      '<p class="hint">Ziehe die türkisen Griffe für die Breite. Mit Alt passt du benachbarte Punkte weich an. Die Presets ändern den ganzen Fluss. Weiße Punkte verschieben den Fluss, blaue Griffe formen die Kurve. Mit + fügst du Punkte ein.</p>' +
       (k.length > 2 ? textBtn('simplify-stream', Spline, 'Punkte reduzieren', 'secondary full') : '') +
       textBtn('remove-knot', Minus, 'Aktiven Punkt entfernen', 'secondary full') +
       textBtn('straighten', Spline, 'Tangenten zurücksetzen', 'secondary full') +
       textBtn('delete', Trash2, 'Löschen', 'danger full')
     )
   }
+  if ('x' in o && isPlot(o.kind)) return plantingOptions(o.kind,o,scale) +
+    '<p class="hint">Zum Verschieben ziehen. Am diagonalen Griff proportional skalieren.</p>' +
+    textBtn('delete',Trash2,'Entfernen','danger full')
+  if (o.kind === 'station') {
+    const owner=map.routes.find(r=>r.kind==='rail' && r.id && r.id===o.attached)
+    const stop=owner && platforms(map,owner).find(s=>s.o===o)
+    const status=stop ? 'Gleis '+(stop.lane+1)+' · '+((o.dwell??8)>0?'Planhalt':'Durchfahrt') : 'Ohne Gleisanschluss'
+    return '<div class="rail-status">'+icon(TrainFront,17)+status+'</div>'+
+      stationOptions(map,o)+amenities(o)+
+      '<label class="rail-name">Bahnhofsname<input class="entry" data-k="label" maxlength="60" placeholder="Bahnhof" value="'+esc(o.label??'')+'"></label>'+
+      range('Aufenthalt','dwell',o.dwell??8,0,120,' s')+
+      (stop?textBtn('station-flip',MoveHorizontal,'Bahnsteigseite wechseln','secondary full'):
+        textBtn('station-connect',Magnet,'An nächstes Gleis setzen','secondary full'))+
+      '<p class="hint">Ziehe den Bahnhof am Gleis entlang. Bei 0 s fahren die Züge durch.</p>'+
+      dimensions({...o,rotate:(o.angle*180/Math.PI+360)%360},o.kind,scale)+
+      (entrance ? entranceOptions(o,entrance,map):'')+
+      choice('Nutzung','role',o.role??'service',roles)+
+      textBtn('quests', RouteIcon, 'Questlinien', 'secondary full')+
+      textBtn('delete',Trash2,'Bahnhof entfernen','danger full')
+  }
   const path = o.kind === 'foot' || o.kind === 'bike'
   const body =
     'points' in o
-      ? (path ? choice('Wegtyp', 'kind', o.kind, { foot: 'Gehweg', bike: 'Radweg' }) : '') +
-        range('Breite', 'w', o.w, path ? 1 : 6, path ? 16 : 56, ' m', undefined, scale) +
+      ? (o.trail?choice('Belag','trail',o.trail,{dirt:'Feldweg',hike:'Wanderweg'})+
+          toggle('Bänke am Weg','seats',map.objects.some(item=>item.kind==='bench'&&item.zone===o.id))+
+          (o.recipe?range('Nebenwege','branchCount',o.recipe.branches,0,6,''):'')+
+          (o.recipe?waySeed(o.recipe.seed)+textBtn('reroute',RotateCw,'Netz neu berechnen','secondary full')+'<p class="hint">Ersetzt die Wege dieser Gruppe einschließlich manueller Änderungen. Strg Z stellt sie wieder her.</p>':''):path ? choice('Wegtyp', 'kind', o.kind, { foot: 'Gehweg', bike: 'Radweg' }) : '') +
+        range('Breite', 'w', o.w, path || o.kind==='pier' ? 1 : 6, path ? 16 : 56, ' m', undefined, scale) +
         (o.kind === 'road' || o.kind === 'rail' ? networkOptions(o.kind, o) : '') +
         (o.kind === 'road' || o.kind === 'rail'
           ? sideOptions(o)
           : o.kind === 'foot'
             ? stairsOptions(o)
             : '') +
-        (path ? profileChart(map, o) : '') +
+        (path ? furniture(o)+profileChart(map, o) : '') +
         (o.kind === 'road' && map.objects.some((item) => item.source === o.id)
           ? choice('Baustil', 'architecture', o.architecture ?? 'modern', styles)
           : '')
@@ -738,7 +940,9 @@ export function selection(o: Entity, map: Project, active = 0, entrance?: Entran
           )
           .join('')}</div></div>`
       : '') +
+    ('x' in o && ['house','shop','tower','plaza','fuel','konbini'].includes(o.kind)?amenities(o):'')+
     (entrance && 'x' in o ? entranceOptions(o, entrance, map) : '') +
+    (o.kind === 'rail' ? railPanel(map,o) : '') +
     body +
     ('points' in o
       ? `<p class="hint">Weiße Punkte verschieben · + fügt einen Punkt ein. Ziehe die blauen Griffe, um die Kurve zu formen.</p>` +
@@ -769,6 +973,7 @@ export const exportMenu = () =>
     ['glb', FileBox, '3D-Modell', 'GLB · sichtbare Ebenen und Lichter'],
     ['r16', Mountain, 'Höhenkarte', 'R16 · Unreal Landscape'],
     ['save', FileJson2, 'Projektdatei', 'JSON · editierbare Karte'],
+    ['map-image',MapIcon,'Gesamtkarte','PNG · Norden oben · alle Kacheln'],
     ['png', Image, 'Ansicht als Bild', 'PNG · ohne Oberfläche'],
   ]
     .map(
@@ -786,14 +991,17 @@ export function help(keys: boolean) {
     ? [
         ['Ego-Perspektive', 'Tab · Esc'],
         ['Auswahl / Verschieben', 'V / H'],
-        ['Gelände / Wasser', 'G / W'],
+        ['Kamera bewegen', 'W A S D'],['Gelände / Wasser', 'G / U'],
         ['Inselgenerator / Tunnel-X-Ray', 'I / X'],
-        ['Straßen & Wege / Bahn', 'S / B'],
-        ['Gebäude / Wald', 'D / F'],
+        ['Straßen & Wege / Bahn', 'L / B'],
+        ['Gebäude / Wald', 'J / F'],
         ['Charaktere / Referenz', 'N'],
         ['Plätze / Radierer', 'P / E'],
         ['Drehen / Entfernen', 'R / Entf'],
         ['Linie abschließen', 'Enter'],
+        ['Nächster Abschnitt', 'Endpunkt anklicken'],
+        ['Asset drehen', 'Shift + Scrollen'],
+        ['Asset skalieren', 'Strg + Scrollen'],
         ['Abbrechen', 'Esc'],
         ['Einpassen', '0'],
         ['Rückgängig / Wiederholen', 'Strg Z / Y'],
@@ -803,12 +1011,15 @@ export function help(keys: boolean) {
         ['Kamera drehen', 'Rechts ziehen'],
         ['Kamera verschieben', 'Im freien Raster ziehen'],
         ['Auf der Karte verschieben', 'Leertaste + Ziehen'],
-        ['Flussbreite ändern', 'W → Breite'],
+        ['Flussbreite ändern', 'U → Breite'],
         ['Zoomen', 'Mausrad oder zwei Finger'],
         ['Auswählen', 'Objekt anklicken'],
-        ['Strecken bauen', 'Punkte setzen, dann Enter'],
-        ['Tunnel durch einen Berg', 'S → Tunnel → A und B setzen'],
-        ['Insel anlegen', 'I → Fläche ziehen → Übernehmen'],
+        ['Asset drehen / skalieren', 'Shift / Strg + Scrollen'],
+        ['Strecken bauen', 'Klicken, ziehen, Enter'],
+        ['Abschnitt wählen', 'Endpunkt anklicken'],
+        ['Abschnitt glätten', 'Strecke wählen → zwei Anker'],
+        ['Tunnel durch einen Berg', 'L → Tunnel → A und B setzen'],
+        ['Insel anlegen', 'I → Kontur → Enter → Übernehmen'],
       ]
   dialog(
     `${keys ? '' : '<p>Starte mit dem Generator oder wähle im Kartenmenü „Leere Karte“. Der Generator ersetzt die Karte. Du kannst den Schritt rückgängig machen.</p>'}
@@ -872,14 +1083,14 @@ function architecture(o?: Item, m?: Project, mode?: Mode) {
       : '')
   )
 }
-export const looks = { land: 'Natur', white: 'Whitebox', contour: 'Topografie', heat: 'Verkehr' }
+export const looks = { land: 'Natur', white: 'Whitebox', shaded:'Whitebox Farbe', contour: 'Topografie', heat: 'Verkehr' }
 export const timecode = (h: number) =>
   String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.floor(h * 60) % 60).padStart(2, '0')
 export function lookPanel(view: { look: keyof typeof looks; hour: number; cycle: boolean }) {
   return `<div class="menuhead">Darstellung</div><div class="look-grid">${Object.entries(looks)
     .map(
       ([k, label]) =>
-        `<button data-a="look-${k}" class="${k === view.look ? 'selected' : ''}"><i class="swatch ${k}"></i>${label}</button>`,
+        `<button data-a="look-${k}" aria-pressed="${k === view.look}" class="${k === view.look ? 'selected' : ''}"><i class="swatch ${k}"></i>${label}</button>`,
     )
     .join('')}</div>
  <div class="daylight">${range('Tageszeit', 'day', Math.floor(view.hour * 60), 0, 1439, '', Sun)}
@@ -1050,24 +1261,27 @@ export function islandPanel(
   shape: IslandShape,
   count: number,
   preview: IslandPreview | undefined,
-  restore: boolean,
+  map: Project,
   scale: number,
+  closed: boolean,
+  editing: number,
+  section?: number,
 ) {
-  const buttons: [IslandShape, IconNode, string][] = [
-    ['free', Lasso, 'Freihand'],
-    ['ellipse', CircleDashed, 'Ellipse'],
-    ['rectangle', SquareDashed, 'Rechteck'],
-  ]
-  const hint =
-    shape === 'free'
-      ? 'Zeichne eine Fläche oder setze einzelne Punkte. Mit Enter oder am Startpunkt schließt du die Kontur.'
+  const buttons = shapes
+  const hint = shape === 'pen' ? 'Punkte setzen, für Kurven ziehen. Ab drei Punkten siehst du die Vorschau. Mit dem Haken übernimmst du die Insel.'
+    : shape === 'free' ? 'Umriss frei zeichnen. Die Vorschau reduziert ihn auf wenige Anker.'
       : 'Ziehe eine Fläche auf oder klicke zwei gegenüberliegende Ecken an.'
   const choose = `<div class="subtools shapes">${buttons.map(([k, im, name]) => `<button data-a="shape-${k}" class="${k === shape ? 'picked' : ''}">${icon(im, 20)}${name}</button>`).join('')}</div>`
   const summary = preview
     ? `<div class="island-preview"><strong>${icon(TreePalm, 18)} Vorschau</strong><span>${(preview.area / 10000).toLocaleString('de-DE', { maximumFractionDigits: 2 })} ha · ${preview.count} Bäume</span></div>`
     : ''
   return (
-    (preview ? summary : choose + `<p class="hint">${hint}</p>`) +
+    (closed ? summary + '<p class="hint">' + (editing >= 0 ? 'Insel ' + (editing+1) : 'Neue Insel') +
+      ' · ' + count + ' Anker. Weiße Punkte verschieben, blaue Griffe ziehen. + teilt die Kurve.</p>' +
+      sectionButton(section) + (count > 3 ? textBtn('island-remove', Minus, 'Anker entfernen', 'secondary full') : '')
+    : choose + `<p class="hint">${hint}${!count && map.islands?.length ? ' Klicke zum Bearbeiten auf die Inselnummer in der Karte.' : ''}</p>` +
+      (!count ? (map.islands ?? []).map((layer,i) => textBtn('island-edit-'+i, PenTool,
+        'Insel ' + (i+1) + ' bearbeiten · ' + layer.knots.length + ' Anker', 'secondary full')).join('') : '')) +
     `<div class="line"><label for="islandSeed">Insel-Seed</label><div class="seed"><input type="number" aria-label="Insel-Seed" id="islandSeed" data-k="islandSeed" min="0" max="999999" value="${opts.seed}">${btn('island-dice', Dices, 'Neuer Insel-Seed', '', 17)}</div></div>` +
     range('Küstenvariation', 'variation', opts.variation, 0, 100) +
     range('Max. Höhe', 'peak', opts.peak, 5, 180, ' m', undefined, scale) +
@@ -1080,8 +1294,193 @@ export function islandPanel(
       : (count >= 3 ? textBtn('island-preview', Eye, 'Vorschau', 'primary full') : '') +
         (count
           ? textBtn('island-clear', X, 'Kontur löschen', 'secondary full')
-          : restore
-            ? textBtn('island-restore', RotateCw, 'Letzte Kontur laden', 'secondary full')
+          : map.islandRecipe && !map.islands?.length
+            ? textBtn('island-restore', RotateCw, 'Alte Kontur als Vorlage', 'secondary full')
             : ''))
   )
+}
+
+const shapes: [IslandShape, IconNode, string][] = [
+  ['pen', PenTool, 'Bézier'], ['free', Lasso, 'Freihand'],
+  ['ellipse', CircleDashed, 'Ellipse'], ['rectangle', SquareDashed, 'Rechteck'],
+]
+
+export function groupOf(kind: Mode) {
+  return (Object.keys(subtools) as Tool[]).find(t => (subtools[t] as readonly string[]).includes(kind)) ?? 'select'
+}
+
+export function quickTools(tool: Tool, mode: Mode, selected: Entity | null, s: {
+  count: number; line: boolean; extending: string; section?: number; magnet: boolean
+  shape: IslandShape; closed: boolean; preview: boolean; ref: boolean; person: boolean; running: boolean
+}) {
+  const strip=el('#curvebar')
+  const curve=selected&&'points' in selected&&selected.kind!=='tunnel'?selected:undefined
+  strip.hidden=!curve
+  strip.innerHTML=curve?
+     (curve.kind==='river'?btn('simplify-stream',Waypoints,'Kontrollpunkte reduzieren'):!curve.shape?btn('reduce-curve',Waypoints,'Kontrollpunkte reduzieren'):'')+
+     btn('section',Spline,'Abschnitt glätten',s.section!==undefined?'on':'')+
+     btn('straighten',RotateCw,'Tangenten zurücksetzen')+btn('remove-knot',Minus,'Anker entfernen'):''
+  const panel = el('#quick')
+  const group = selected ? groupOf(editorMode(selected)) : tool
+  panel.dataset.group = group
+  panel.setAttribute('aria-label', groups[group][0] + ' · Schnellwerkzeuge')
+  const tools: string[] = []
+  function add(action: string, icon: IconNode, label: string, active = false) {
+    tools.push(btn('quick-' + action, icon, label, active ? 'picked' : '', 19))
+  }
+  const divider = () => tools.push(div)
+  const section = () => add('section', Spline, s.section === undefined ? 'Abschnitt glätten' : 'Glätten abbrechen', s.section !== undefined)
+  if (selected && 'points' in selected && selected.kind !== 'tunnel') {
+    if (selected.kind==='rail') add('station-place',TrainFront,'Bahnhof an dieser Strecke platzieren')
+    add('mode-' + editorMode(selected), PenTool, names[editorMode(selected)][0] + ' neu zeichnen')
+    divider()
+    if(selected.kind==='river')add('mode-riverEdit',MoveHorizontal,'Breite anpassen')
+    if(selected.kind==='road'||selected.kind==='rail')add('mode-tunnel',Cylinder,'Tunnel zeichnen')
+    if (s.extending) add('extend-done', Check, 'Verlängern beenden')
+  } else if (tool === 'island') {
+    if (s.closed) {
+      section()
+      if (s.count > 3) add('island-remove', Minus, 'Aktiven Anker entfernen')
+      divider()
+      if (s.preview) add('island-apply', Check, 'Insel übernehmen', true)
+    } else {
+      for (const [k, icon, label] of shapes) add('shape-' + k, icon, label, s.shape === k)
+      if (s.count >= 3) add('island-preview', Eye, 'Kontur schließen')
+    }
+    if (s.count) add('island-clear', X, 'Kontur verwerfen')
+  } else if (tool === 'people') {
+    add('npc-list', UsersRound, 'NPCs', !s.ref)
+    add('npc-ref', PersonStanding, 'Referenzfigur platzieren', s.ref)
+    if (s.person && !s.ref) {
+      divider()
+      add('npc-home', House, 'Wohnhaus wählen')
+      add('npc-goal', LocateFixed, 'Tagesziel wählen')
+    }
+  } else if (group === 'select' || group === 'pan') {
+    add('fit', Maximize, 'Karte einpassen')
+    add('north', Navigation, 'Nach Norden ausrichten')
+    add('walk', PersonStanding, 'Begehmodus')
+    if (group === 'pan') {
+      divider()
+      add('in', Plus, 'Vergrößern')
+      add('out', Minus, 'Verkleinern')
+    }
+  } else {
+    for (const k of subtools[group]) add('mode-' + k, names[k][1], names[k][0], !selected && mode === k)
+    if (s.line && s.count) {
+      divider()
+      if (s.count >= 2) add('finish', Check, 'Linie abschließen')
+      add('undo', Undo2, 'Letzten Anker zurücknehmen')
+      add('cancel', X, 'Linie verwerfen')
+    }
+  }
+  if (group==='rail' && !s.count && !s.extending) add('traffic',s.running?Pause:Play,s.running?'Pausieren':'Simulation starten',s.running)
+  if ((group === 'road' || group === 'rail') && (s.line || (selected && 'points' in selected && selected.kind !== 'tunnel'))) {
+    divider()
+    add('magnet', Magnet, (group==='rail'?'Gleisfang ':'Straßenfang ') + (s.magnet ? 'ausschalten' : 'einschalten'), s.magnet)
+  }
+  panel.innerHTML = tools.join('')
+  positionQuick()
+}
+
+function positionQuick() {
+  const bar = el('#tools'), panel = el('#quick')
+  if (!panel.dataset.group) return
+  const anchor = act('tool-' + panel.dataset.group).getBoundingClientRect()
+  const main = el('main').getBoundingClientRect(), rail = bar.getBoundingClientRect()
+  const row = innerWidth < 700
+  const x = anchor.left + anchor.width / 2, y = anchor.top + anchor.height / 2
+  panel.hidden = row ? x < rail.left || x > rail.right : y < rail.top || y > rail.bottom
+  if (panel.hidden) return
+  const left = row ? Math.max(6, Math.min(x - panel.offsetWidth / 2, main.width - panel.offsetWidth - 6)) : rail.right + 10
+  const top = row ? rail.top - main.top - panel.offsetHeight - 9 :
+    Math.max(8, Math.min(y - main.top - panel.offsetHeight / 2, main.height - panel.offsetHeight - 8))
+  panel.style.left = left + 'px'
+  panel.style.top = top + 'px'
+  panel.style.setProperty('--pin', (row ? x-left : y-main.top-top) + 'px')
+}
+
+function amenities(o:Item){
+  return '<strong>Umfeld anlegen</strong><div class="hub-actions">'+
+    '<button data-a="amenity-walk" title="Weg mit automatischer Treppe">Zuweg</button>'+
+    '<button data-a="amenity-parking">Parkplatz</button>'+
+    (o.kind==='station'?'<button data-a="amenity-bus">Bushalt</button>':'')+'</div>'
+}
+function stationOptions(m:Project,o:Item) {
+  const owner=stationOwner(m,o)
+  if(!owner)return ''
+  const base=owner.tracks??1
+  const nearby=nearbyLines(m,o)
+  return '<div class="hub"><div class="line"><strong>Bahnhofsgleise</strong><small>'+base+' auf der Strecke</small></div>'+
+    '<div class="hub-actions">'+[0,1,2,3].map(n=>'<button data-a="station-extra-'+n+'" aria-pressed="'+(n===(o.extra??0))+'">'+(base+n)+'</button>').join('')+'</div>'+
+    fold('hub-lines','Weitere Strecken · '+(o.lines?.length??0),nearby.length?
+      nearby.map(r=>'<button class="action secondary full" data-a="station-line-'+r.id+'">'+
+        (o.lines?.includes(r.id!)?'✓ ':'+ ')+'Strecke '+(m.routes.filter(a=>a.kind==='rail'&&!a.yard).indexOf(r)+1)+' · '+Math.round(nearest(o,r).d*m.settings.size/1000)+' m</button>').join(''):
+        '<small>Zeichne ein zweites Gleis in der Nähe. Bis 115 Karteneinheiten sind weitere Halte möglich.</small>')+'</div>'
+}
+function railPanel(m:Project, route?:Route) {
+  const lines=route?[route]:m.routes.filter(r=>r.kind==='rail'&&!r.yard)
+  if(!lines.length)return '<p class="hint">Zeichne Gleise. Mit „Simulation“ starten die Züge auch ohne Bahnhöfe.</p>'
+  const stops=lines.flatMap(r=>platforms(m,r)).filter((s,i,a)=>a.findIndex(v=>v.o===s.o)===i)
+  const list=stops.map(({o,lane})=>
+    '<button data-a="station-pick-'+o.id+'"><i></i><span>'+esc(stationName(o))+'</span><small>Gl. '+(lane+1)+' · '+(o.dwell??8)+' s</small></button>').join('')
+  return '<div class="rail-panel"><div class="line"><strong>'+icon(TrainFront,16)+' Bahnhöfe</strong><small>'+stops.length+' verbunden</small></div>'+
+    (list?'<div class="rail-list">'+list+'</div>':'<small>Züge wenden automatisch am Streckenende.</small>')+
+    (route ? textBtn('station-place',Plus,'Bahnhof platzieren','secondary full') : '')+
+    (!stops.length && lines.length===1 ? textBtn('station-pair',TrainFront,'Zwei Endbahnhöfe anlegen','secondary full'):'')+
+    '</div>'
+}
+
+function treeMix() {
+  return choice('Baumarten','canopy',dims.canopy,{mixed:'Mischwald',pine:'Nadelbäume',leaf:'Laubbäume'})
+}
+function plantingOptions(kind:string,v:Item|typeof dims,scale:number) {
+  const hedge=kind==='hedge', field=kind==='field'
+  const angle='angle' in v?degrees(v.angle):v.rotate
+  const options=field?crops:meadows, key=field?'crop':'meadow'
+  const active=field?v.crop??'grain':v.meadow??'wild'
+  const swatches=Object.entries(options).map(([id,label])=>
+    '<button data-a="plant-'+key+'-'+id+'" aria-pressed="'+(active===id)+'"><i class="'+id+'"></i>'+label+'</button>').join('')
+  return (hedge?'':'<div class="plant-swatches">'+swatches+'</div>')+
+    range(hedge?'Länge':'Breite','w',v.w,5,320,' m',undefined,scale)+
+    range(hedge?'Breite':'Tiefe','d',v.d,hedge?1:5,hedge?16:320,' m',undefined,scale)+
+    (field?range('Reihenabstand','rowGap',v.rowGap??4,2,12,' m',undefined,scale):'')+
+    (hedge?'':range('Bewuchs','cover',v.cover??75,0,100))+
+    (field && active==='soil'?'':range('Höhe','h',v.h,.2,hedge?16:6,' m',undefined,scale).replace('type="range"','step="0.1" type="range"'))+
+    range('Drehung','rotate',Math.round(angle),0,360,'°')
+}
+export function transformBar(v:Item|typeof dims) {
+  const pct=Math.round((v.assetScale??1)*100)
+  const station='kind' in v && v.kind==='station'
+  return '<div class="asset-tools"><div class="line"><strong>'+icon(MoveDiagonal2,16)+' Skalieren</strong>'+
+    '<small id="asset-angle">'+Math.round('angle' in v?degrees(v.angle):v.rotate)+'°</small></div>'+
+    '<div class="scale-tools">'+btn('size-less',Minus,'10 Prozentpunkte kleiner')+
+    '<label><input id="asset-size" type="number" min="10" max="800" value="'+pct+'" aria-label="Skalierung in Prozent"> %</label>'+
+    btn('size-more',Plus,'10 Prozentpunkte größer')+btn('size-reset',RotateCw,'Auf 100 % setzen')+'</div>'+
+    '<small>'+(station?'Shift + Scrollen wechselt die Seite':'Shift + Scrollen dreht')+' · Strg + Scrollen skaliert</small></div>'
+}
+export function travelMenu(){
+  const modes:[string,IconNode,string][]=[['walk',PersonStanding,'Gehen'],['fly',Plane,'Fliegen'],['car',Car,'Auto'],['bus',BusFront,'Bus'],['train',TrainFront,'Zug'],['bike',Bike,'Fahrrad'],['ship',Ship,'Schiff']]
+  return '<div class="menuhead">Perspektive testen</div><div class="lb-options">'+modes.map(([k,image,t])=>'<button data-a="ride-'+k+'">'+icon(image,19)+t+'</button>').join('')+'</div>'
+}
+export function endpointMenu(route:Route,first:boolean,canClose:boolean,stations?:ReturnType<typeof endpointStations>) {
+  const row=(id:string,image:IconNode,title:string,detail:string,enabled=true)=>
+    '<button data-a="tip-'+id+'" title="'+esc(detail)+'" aria-label="'+esc(title)+'"'+(enabled?'':' disabled')+'>'+icon(image,19)+'<span>'+esc(title)+'</span></button>'
+  const branch=route.kind==='rail'?'Weiche':route.kind==='road'?'Abzweig':'Neuer Pfad'
+  return '<div class="menuhead">'+names[route.kind][0]+' · '+(first?'Startpunkt':'Endpunkt')+
+      '</div><div class="lb-options">'+
+    row('bezier',PenTool,'Bézier','Anker setzen und ziehen')+
+    row('tangent',Spline,'Tangente','Glatter Übergang am Anschluss')+
+    row('straight',MoveRight,'Gerade','Direkt zum nächsten Punkt')+
+    row('branch',GitBranch,branch,'Als eigene Strecke bearbeiten')+
+    (route.kind==='road'||route.kind==='bike'?row('foot',Footprints,'Gehweg','Am Anschluss weiterzeichnen'):'')+
+    (route.kind==='river'?row('pier',Fence,'Steg','Am Wasser ansetzen'):'')+
+    (route.kind==='rail'||route.kind==='road'?row('tunnel',Cylinder,'Tunnel','Vom Endpunkt aus unter die Oberfläche'):'')+
+    (stations?
+      row('station-halt',TrainFront,'Haltepunkt',stations.halt?'Kleinen Bahnsteig am Gleisende anlegen':'Kein freier, gerader Abschnitt an Land',!!stations.halt)+
+      row('station-full',TrainFront,'Bahnhof',stations.station?'Bahnhof am Gleisende anlegen':'Kein Platz für einen Bahnhof an Land',!!stations.station)+
+      row('station-multi',TrainTrack,'Mehrgleisig',stations.multi?'Bahnhof mit Ausweichgleis anlegen':'Zwei freie Weichen und ein gerader Bahnsteigabschnitt erforderlich',!!stations.multi)+
+      (stations.existing?row('station-existing',GitBranch,'Bahnhof anbinden',stations.existing.label||'Vorhandenen Bahnhof anbinden'):''):'')+
+    (route.kind==='road'?row('parking',SquareParking,'Parkplatz','Parkplatz an der Straße platzieren')+row('stop',BusFront,'Haltestelle','Bus an der Straße halten lassen')+row('house',House,'Haus','Gebäude zum Straßenrand ausrichten'):'')+
+    (canClose?row('close',CornerUpRight,'Schließen','Beide Endpunkte verbinden'):'')+'</div>'
 }

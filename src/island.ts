@@ -1,9 +1,10 @@
-import { boundsOf } from './model'
+import { isPlot } from './model'
+import { coast } from './curves'
+import { type Knot, type Item, boundsOf,onMap } from './model'
 import {
   type Project,
   type Point,
   STEP,
-  N,
   noise,
   dist,
   lerp,
@@ -17,7 +18,7 @@ import {
 } from './model'
 import { composeRivers } from './rivers'
 
-export type IslandShape = 'free' | 'ellipse' | 'rectangle'
+export type IslandShape = 'pen' | 'free' | 'ellipse' | 'rectangle'
 export type IslandRecipe = {
   seed: number
   variation: number
@@ -26,6 +27,13 @@ export type IslandRecipe = {
   trees: number
   outline: Point[]
 }
+export type IslandLayer = {
+  recipe: IslandRecipe
+  knots: Knot[]
+  cells: number[] // Consecutive triples of grid index, dry height before, dry height after.
+  planted: Point[]
+  cleared: Item[]
+}
 export type IslandPreview = { project: Project; area: number; protected: boolean; count: number }
 export const defaults = { seed: 42716, variation: 64, peak: 46, beach: 16, trees: 32 }
 const ease = (v: number) => {
@@ -33,7 +41,7 @@ const ease = (v: number) => {
   return t * t * (3 - 2 * t)
 }
 export function boundary(shape: IslandShape, points: Point[]) {
-  if (shape === 'free' || points.length < 2) return points.slice()
+  if (shape === 'pen' || shape === 'free' || points.length < 2) return points.slice()
   const a = points[0],
     b = points.at(-1)!
   if (shape === 'rectangle') return [a, { x: b.x, z: a.z }, b, { x: a.x, z: b.z }]
@@ -70,14 +78,18 @@ function rounded(p: Point[], amount: number) {
   }
   return result
 }
-const index = (x: number) => clamp(Math.round((x + 500) / STEP), 0, N)
-const world = (i: number) => i * STEP - 500
-const grid=(m:Project)=>{const {min,nx}=boundsOf(m),col=(x:number)=>clamp(Math.round((x-min)/STEP),0,nx),wx=(i:number)=>i*STEP+min;return {nx,col,wx,cell:(x:number,z:number)=>index(z)*(nx+1)+col(x)}}
+function grid(m:Project){
+  const {min,north,nx,nz}=boundsOf(m)
+  const col=(x:number)=>clamp(Math.round((x-min)/STEP),0,nx)
+  const index=(z:number)=>clamp(Math.round((z-north)/STEP),0,nz)
+  return {nx,col,index,wx:(i:number)=>i*STEP+min,world:(i:number)=>i*STEP+north,
+    cell:(x:number,z:number)=>index(z)*(nx+1)+col(x)}
+}
 
 // Pin existing lots and infrastructure to their original elevations. Soften
 // the mask beyond the footprint to avoid a vertical seam against new terrain.
 function protection(m: Project) {
-  const {nx,col,wx}=grid(m)
+  const {nx,col,wx,index,world}=grid(m)
   const keep = new Float32Array(m.heights.length)
   function pin(p: Point, r: number) {
     const margin = r + STEP * 4
@@ -88,7 +100,7 @@ function protection(m: Project) {
         keep[k] = Math.max(keep[k], ease((margin - d) / (2 * STEP)))
       }
   }
-  for (const o of m.objects) if (o.kind !== 'tree') pin(o, Math.hypot(o.w, o.d) * 0.5)
+  for (const o of m.objects) if (o.kind !== 'tree' && !isPlot(o.kind)) pin(o, Math.hypot(o.w, o.d) * 0.5)
   for (const r of m.routes) {
     if (r.kind === 'river') continue
     for (const p of samplePath(r.points, STEP)) pin(p, Math.max(edgeWidth(r, 1), edgeWidth(r, -1)))
@@ -98,7 +110,7 @@ function protection(m: Project) {
 
 // Always start from the committed dry terrain. Repeated seed changes in
 // preview therefore neither accumulate relief nor fill an existing river.
-export function makeIsland(source: Project, recipe: IslandRecipe): IslandPreview | undefined {
+export function makeIsland(source: Project, recipe: IslandRecipe, locked?: Uint8Array): IslandPreview | undefined {
   const { seed, peak, trees, beach, outline } = recipe
   if (outline.length < 3 || outline.length > 512) return
   const xs = outline.map((p) => p.x),
@@ -117,7 +129,7 @@ export function makeIsland(source: Project, recipe: IslandRecipe): IslandPreview
   const pad = apron + amp + STEP
   const m = structuredClone(source),
     ground = m.ground ?? m.heights
-  const {nx,col,wx,cell}=grid(m)
+  const {nx,col,wx,index,world,cell}=grid(m)
   const keep = protection(m),
     zone = new Uint8Array(ground.length)
   let core = 0,
@@ -128,6 +140,7 @@ export function makeIsland(source: Project, recipe: IslandRecipe): IslandPreview
       const x = wx(i),
         z = world(j),
         k = j * (nx + 1) + i
+      if(!onMap(m,x,z))continue
       const f = Math.max(24, size * 0.3)
       const n = (scale: number, key: number) => noise(x, z, f * scale, seed + key)
       const coast =
@@ -135,7 +148,7 @@ export function makeIsland(source: Project, recipe: IslandRecipe): IslandPreview
         amp * (n(1, 1) * 0.64 + n(0.46, 2) * 0.34 + n(0.23, 3) * 0.17 + n(0.11, 4) * 0.08)
       if (coast <= -apron) continue
       if (keep[k] > 0.01) protectedArea = true
-      if (keep[k] === 1) continue
+      if (keep[k] === 1 || locked?.[k]) continue
       // A band of water separates an island from pre-existing land even on
       // an empty flat map. In open water blend back to the original seabed.
       const blend = ease((coast + apron) / (apron * 0.53)) * (1 - keep[k])
@@ -159,7 +172,7 @@ export function makeIsland(source: Project, recipe: IslandRecipe): IslandPreview
   composeRivers(m)
   const dry = land.filter((k) => m.heights[k] > 0)
   if (dry.length < 7) return
-  m.objects = m.objects.filter((o) => o.kind !== 'tree' || (!zone[cell(o.x, o.z)] && treeSite(m, o, o.w)))
+  m.objects = m.objects.filter((o) => o.kind !== 'tree' || !zone[cell(o.x, o.z)])
   const before = m.objects.length
   const rng = rand(seed + 1793)
   for (const k of dry) {
@@ -178,4 +191,50 @@ export function makeIsland(source: Project, recipe: IslandRecipe): IslandPreview
     protected: protectedArea,
     count: m.objects.length - before,
   }
+}
+
+// Undo the changed layer and any overlapping later layers on a private copy.
+// Pin terrain sculpted since the original stamp and protect new buildings.
+export function previewIsland(source: Project, settings: typeof defaults, knots: Knot[], edit = -1) {
+  const m = structuredClone(source)
+  const layers = m.islands ??= []
+  const start = edit < 0 ? layers.length : edit
+  const later = layers.splice(start)
+  const dry = m.ground ?? m.heights
+  const locked = new Uint8Array(dry.length)
+  const keep = protection(m)
+  const key = (p: Point) => p.x + ',' + p.z
+  for (const layer of [...later].reverse()) {
+    const { cells, planted, cleared } = layer
+    for (let i = 0; i < cells.length; i += 3) {
+      const k = cells[i]
+      if (dry[k] !== cells[i + 2] || keep[k] > 0) locked[k] = 1
+      if (!locked[k]) dry[k] = cells[i + 1]
+    }
+    const remove = new Set(planted.map(key))
+    m.objects = m.objects.filter(o => o.kind !== 'tree' || !remove.has(key(o)))
+    const ids = new Set(m.objects.map(o => o.id))
+    for (const o of cleared)
+      if (m.objects.length < 15000 && (!o.id || !ids.has(o.id))) m.objects.push(o)
+  }
+  composeRivers(m)
+  let current = m
+  let first: IslandPreview | undefined
+  for (const layer of [{ recipe: { ...settings, outline: coast(knots) }, knots }, ...later.slice(1)]) {
+    const result = makeIsland(current, layer.recipe, locked)
+    if (!result) return
+    first ??= result
+    const next = result.project
+    const before = current.ground ?? current.heights, after = next.ground ?? next.heights
+    const cells: number[] = []
+    for (let i = 0; i < before.length; i++)
+      if (before[i] !== after[i]) cells.push(i, before[i], after[i])
+    const planted = next.objects.slice(next.objects.length - result.count).map(({x,z}) => ({x,z}))
+    const retained = new Set(next.objects.slice(0, next.objects.length - result.count).map(key))
+    const cleared = current.objects.filter(o => o.kind === 'tree' && !retained.has(key(o)))
+    next.islands!.push({ recipe: layer.recipe, knots: structuredClone(layer.knots), cells, planted, cleared })
+    current = next
+  }
+  current.objects = current.objects.filter(o => o.kind !== 'tree' || treeSite(current, o, o.w))
+  return first && { ...first, project: current }
 }

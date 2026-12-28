@@ -1,4 +1,4 @@
-import { boundsOf } from './model'
+import { boundsOf,onMap } from './model'
 import { portalY } from './tunnels'
 import { roadProfile, atDistance } from './network'
 import {
@@ -13,7 +13,6 @@ import {
   lerp,
   treeSite,
   STEP,
-  N,
   clamp,
   dist,
   samplePath,
@@ -57,7 +56,7 @@ export function identify(m: Project) {
             : 'service'
   }
 }
-function simple(p: Point[], eps = 2.2): Knot[] {
+export function simple(p: Point[], eps = 2.2): Knot[] {
   if (p.length <= 2) return p.map(({ x, z }) => ({ x, z }))
   const keep = new Set([0, p.length - 1]),
     work = [[0, p.length - 1]]
@@ -98,17 +97,23 @@ export function cubic(k: Knot[], i: number, u: number, smooth = true): Point {
     b = lever(k, i, 'outgoing', smooth),
     c = lever(k, i + 1, 'incoming', smooth),
     v = 1 - u
+  // Handles may bow past the anchors, including on an added tile.
+  const left = -500 - Math.ceil(Math.max(0, -500 - Math.min(a.x, d.x)) / 1000) * 1000
+  const right = 500 + Math.ceil(Math.max(0, Math.max(a.x, d.x) - 500) / 1000) * 1000
+  const north=-500-Math.ceil(Math.max(0,-500-Math.min(a.z,d.z))/1000)*1000
+  const south=500+Math.ceil(Math.max(0,Math.max(a.z,d.z)-500)/1000)*1000
   const val = (s: 'x' | 'z') =>
-    clamp(a[s] * v ** 3 + 3 * b[s] * u * v * v + 3 * c[s] * u * u * v + d[s] * u ** 3, s==='x'?Math.min(-500,a.x,d.x): -500,s==='x'?Math.max(500,a.x,d.x):500)
+    clamp(a[s] * v ** 3 + 3 * b[s] * u * v * v + 3 * c[s] * u * u * v + d[s] * u ** 3,
+      s === 'x' ? left : north, s === 'x' ? right : south)
   return { x: val('x'), z: val('z') }
 }
-export function split(r: Route, i: number) {
+export function split(r: Route, i: number, t = .5) {
   const k = r.knots!,
     a = k[i],
     d = k[i + 1],
     b = lever(k, i, 'outgoing', r.smooth),
     c = lever(k, i + 1, 'incoming', r.smooth)
-  const half = (p: Point, q: Point) => ({ x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 })
+  const half = (p: Point, q: Point) => ({ x: lerp(p.x,q.x,t), z: lerp(p.z,q.z,t) })
   const sub = (p: Point, q: Point) => ({ x: p.x - q.x, z: p.z - q.z })
   const l = half(a, b),
     mid = half(b, c),
@@ -120,12 +125,20 @@ export function split(r: Route, i: number) {
   if (i + 2 < k.length) d.outgoing = sub(lever(k, i + 1, 'outgoing', r.smooth), d)
   a.outgoing = sub(l, a)
   d.incoming = sub(right, d)
-  const extra = r.kind === 'river' ? { width: ((a.width ?? r.w) + (d.width ?? r.w)) / 2 } : {}
-  k.splice(i + 1, 0, { ...h, ...extra, incoming: sub(m, h), outgoing: sub(n, h) })
+  const extra = r.kind === 'river' ? { width: lerp(a.width??r.w,d.width??r.w,t) } : {}
+  k.splice(i + 1, 0, { ...h, ...extra,...(r.shape==='ridge'?{peak:lerp(a.peak??r.rise??60,d.peak??r.rise??60,t)}:{}), incoming: sub(m, h), outgoing: sub(n, h) })
 }
 export function resample(r: Route) {
   const k = r.knots!
+  if(r.shape&&r.shape!=='ridge'&&k.length>=3){
+    const loop=[k.at(-1)!,...k,k[0],k[1]]
+    const step=clamp(Math.floor(600/k.length),2,18)
+    r.points=k.flatMap((_,i)=>Array.from({length:step},(_,j)=>cubic(loop,i+1,j/step,r.smooth)))
+    r.points.push({...r.points[0]})
+    return
+  }
   const p: Sample[] = [{ x: k[0].x, z: k[0].z }]
+  if(r.shape==='ridge')p[0].peak=k[0].peak??r.rise??60
   if (r.kind === 'river') p[0].width = k[0].width ?? r.w
   for (let i = 0; i < k.length - 1; i++) {
     const a = k[i],
@@ -144,13 +157,17 @@ export function resample(r: Route) {
         const t = j / count
         q.width = lerp(a.width ?? r.w, b.width ?? r.w, r.smooth === false ? t : t * t * (3 - 2 * t))
       }
+      if(r.shape==='ridge'){
+        const t=j/count
+        q.peak=lerp(a.peak??r.rise??60,b.peak??r.rise??60,t*t*(3-2*t))
+      }
       if (dist(p.at(-1)!, q) > 0.003) p.push(q)
     }
   }
   r.points = p
 }
-export function initKnots(r: Route, pts: Point[], smooth: boolean, reduce = false) {
-  r.knots = reduce ? simple(pts) : pts.map(({ x, z }) => ({ x, z }))
+export function initKnots(r: Route, pts: Knot[], smooth: boolean, reduce = false) {
+  r.knots = reduce ? simple(pts) : structuredClone(pts)
   r.smooth = smooth
   resample(r)
 }
@@ -187,7 +204,7 @@ export function trim(m: Project, r: Route) {
 function length(r: Route) {
   return r.points.reduce((n, p, i) => (i ? n + dist(p, r.points[i - 1]) : 0), 0)
 }
-function fraction(r: Route, p: Point) {
+export function fraction(r: Route, p: Point) {
   let l = 0,
     at = 0,
     best = Infinity
@@ -256,7 +273,8 @@ export function attach(m: Project, r: Route, old?: Route, reach = 10) {
 }
 // Small isolated water patches under generated road corridors are reclaimed. Open rivers stay intact.
 function drain(m: Project) {
-  const stride = N + 1,
+  const {nx,nz,min,north}=boundsOf(m)
+  const stride = nx + 1,
     seen = new Set<number>()
   m.heights.forEach((y, k) => {
     if (y > 0 || seen.has(k)) return
@@ -264,7 +282,7 @@ function drain(m: Project) {
     seen.add(k)
     let edge = false
     for (const a of pocket) {
-      if (a % stride === 0 || a % stride === N || a < stride || a >= N * stride) edge = true
+      if (a % stride === 0 || a % stride === nx || a < stride || a >= nz * stride) edge = true
       for (const b of [a - 1, a + 1, a - stride, a + stride]) {
         if (!seen.has(b) && m.heights[b] <= 0) {
           seen.add(b)
@@ -278,7 +296,7 @@ function drain(m: Project) {
       pocket.some((i) =>
         m.routes.some(
           (r) =>
-            roadDistance(r, { x: (i % stride) * STEP - 500, z: Math.floor(i / stride) * STEP - 500 }) <
+            roadDistance(r, { x: (i % stride) * STEP + min, z: Math.floor(i / stride) * STEP + north }) <
             STEP,
         ),
       )
@@ -366,12 +384,12 @@ export function conflicts(o: Item, r: Route, m?: Project) {
 }
 function clear(m: Project, o: Item) {
   const elevated = !!o.attached && (o.offset ?? 0) > 1
-  if (o.x<boundsOf(m).min || o.x>boundsOf(m).max || Math.abs(o.z)>500 || (!elevated && height(m, o.x, o.z) < 1)) return false
+  if (!onMap(m,o.x,o.z) || (!elevated && height(m, o.x, o.z) < 1)) return false
   for (const a of [-1, 1])
     for (const b of [-1, 1]) {
       const x = o.x + (a * o.w * Math.cos(o.angle) - b * o.d * Math.sin(o.angle)) / 2
       const z = o.z + (b * o.d * Math.cos(o.angle) + a * o.w * Math.sin(o.angle)) / 2
-      if (Math.max(Math.abs(x), Math.abs(z)) > 501 || (!elevated && height(m, x, z) < 0.4)) return false
+      if (!onMap(m,x,z) || (!elevated && height(m, x, z) < 0.4)) return false
     }
   return !m.routes.some((r) => conflicts(o, r, m))
 }
@@ -400,7 +418,8 @@ export function arrange(m: Project, prev?: Project) {
     const owner = source ? m.routes.find((r) => r.id === source) : undefined
     const ref = owner ? old.get(owner.id) : undefined
     const original = { ...o }
-    if (owner && ref && changed.has(owner)) {
+    if (owner && ref && (changed.has(owner) || (o.kind === 'station' &&
+      prev?.objects.find(v => v.id === o.id)?.d !== o.d))) {
       const n = nearest(o, ref),
         side = (o.z - n.point.z) * Math.cos(n.angle) - (o.x - n.point.x) * Math.sin(n.angle) > 0 ? 1 : -1
       const f = fraction(ref, o),
@@ -409,7 +428,7 @@ export function arrange(m: Project, prev?: Project) {
       Object.assign(o, {
         x: center.x - offset * Math.sin(center.angle),
         z: center.z + offset * Math.cos(center.angle),
-        angle: center.angle + (side > 0 ? Math.PI : 0),
+        angle: center.angle + (side > 0 ? Math.PI : 0) + (o.yawOffset??0),
       })
     }
     if (owner && o.attached && (o.kind === 'station' || o.kind === 'stop')) {
@@ -419,6 +438,8 @@ export function arrange(m: Project, prev?: Project) {
     }
     const valid = () =>
       clear(m, o) && !kept.some((q) => dist(o, q) < (Math.max(o.w, o.d) + Math.max(q.w, q.d)) * 0.49)
+    // A platform must stay beside its track. Never relocate it to a random lot.
+    if (owner && o.kind === 'station' && !clear(m, o)) return -1
     if (!clear(m, o) || (o.source && !valid())) {
       let success = false
       for (let ring = 1; ring <= 10 && !success; ring++)

@@ -1,9 +1,9 @@
 {
   "FileVersion": 3,
-  "Version": 11,
-  "VersionName": "0.11.0-internal",
+  "Version": 12,
+  "VersionName": "0.12.0-preview",
   "FriendlyName": "Level Box Studio",
-  "Description": "Editor for Level Box maps. Requires the matching Level Box project kit and Node.js for generation.",
+  "Description": "Dockable Level Box authoring studio for Unreal Editor. Requires the matching project kit and Node.js for Unreal previews.",
   "Category": "Level Editors",
   "CreatedBy": "Fractal Core Studio",
   "CanContainContent": true,
@@ -19,6 +19,13 @@
     },
     {
       "Name": "EditorScriptingUtilities",
+      "Enabled": true,
+      "TargetAllowList": [
+        "Editor"
+      ]
+    },
+    {
+      "Name": "WebBrowserWidget",
       "Enabled": true,
       "TargetAllowList": [
         "Editor"

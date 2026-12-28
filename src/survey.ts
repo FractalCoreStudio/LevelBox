@@ -1,3 +1,6 @@
+import type { Knot } from './model'
+import { ring } from './curves'
+import { cubic, lever } from './planning'
 import type { Grip } from './view'
 import { type Point, type Route, type Entity, type Project, height, samplePath, clamp } from './model'
 import { roadProfile, type Track } from './network'
@@ -10,7 +13,9 @@ type ProjectPoint = (p: Point, y: number) => XY
 // very same projected profile so buried segments remain selectable in 3D.
 export class Survey {
   xray = false
-  island?: { outline: Point[]; ready: boolean }
+  showIslands = false
+  islandHits: XY[] = []
+  island?: { outline: Point[]; ready: boolean; k?: Knot[]; active: number; section?: number; hover?: number }
   tunnel?: Route
   private hits: { r: Route; a: XY; b: XY }[] = []
   pick(x: number, y: number) {
@@ -90,8 +95,33 @@ export class Survey {
       for (const r of tracks.keys()) if (r.kind === 'tunnel' && r !== selected) drawRoute(r, false)
     if (roads && selected?.kind === 'tunnel') drawRoute(selected, false)
     if (this.tunnel?.points.length) drawRoute(this.tunnel, true)
+    this.islandHits = []
+    if (this.showIslands) {
+      for (const [i, layer] of (m.islands ?? []).entries()) {
+        const { outline } = layer.recipe
+        const at = (p: Point) => project(p, Math.max(0, height(m,p.x,p.z)) + .4)
+        ctx.beginPath()
+        for (const p of outline) ctx.lineTo(...at(p))
+        ctx.closePath()
+        stroke('#10212cbc', 3.5, [6, 5])
+        stroke('#9ff5dc', 1.6, [6, 5])
+        const center = { x: 0, z: 0 }
+        for (const p of outline) {
+          center.x += p.x / outline.length
+          center.z += p.z / outline.length
+        }
+        const [x,y] = at(center)
+        this.islandHits.push([x, y + top])
+        dot([x,y], 12, '#aaffd7')
+        ctx.font = 'bold 12px Inter, sans-serif'
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.fillStyle = '#12262d'
+        ctx.fillText(String(i + 1),x,y)
+      }
+    }
     if (this.island?.outline.length) {
-      const { outline, ready } = this.island
+      const { outline, ready, k, active, section, hover } = this.island
       const at = (p: Point) => project(p, Math.max(0, height(m, p.x, p.z)) + 0.4)
       ctx.beginPath()
       for (const p of samplePath(outline.length > 2 ? [...outline, outline[0]] : outline, 5))
@@ -102,7 +132,43 @@ export class Survey {
       }
       stroke(ready ? '#02273466' : '#022734cc', ready ? 2.5 : 4, [7, 5])
       stroke(ready ? '#ffffffbd' : '#affff4', ready ? 1.2 : 2, [7, 5])
-      if (!ready) {
+      if (k?.length) {
+        const loop = ring(k)
+        const grip = (p: Point, i: number, kind: Grip['kind']) => {
+          const [x, y] = at(p)
+          grips.push({ x, y: y + top, p, i, kind })
+          if (kind === 'plus') {
+            dot([x,y], 6.5, '#183239')
+            ctx.fillStyle = '#beff68'
+            ctx.fillRect(x-3.5, y-.7, 7, 1.4)
+            ctx.fillRect(x-.7, y-3.5, 1.4, 7)
+          } else if (kind === 'anchor') dot([x,y], 5.8, i === (section ?? active) ? '#beff68' : '#fff')
+          else dot([x,y], 4.7, '#82dcfa')
+        }
+        if (section !== undefined && section >= 0 && hover !== undefined && hover < k.length && section < k.length) {
+          ctx.beginPath()
+          const count = (hover - section + k.length) % k.length
+          for (let j = 0; j < count; j++)
+            for (let t = 0; t <= 24; t++) ctx.lineTo(...at(cubic(loop, 1 + (section + j) % k.length, t / 24)))
+          stroke('#60e1ff', 5)
+        }
+        if (section === undefined) {
+          if (ready && k.length < 512) k.forEach((p,i) => {
+            const a = at(p), b = at(k[(i+1)%k.length])
+            if (Math.hypot(a[0]-b[0], a[1]-b[1]) > 34) grip(cubic(loop, i+1, .5), i, 'plus')
+          })
+          if (k[active]) for (const side of ['incoming','outgoing'] as const) {
+            if (!ready && !k[active][side]) continue
+            const p = lever(loop, active+1, side)
+            ctx.beginPath()
+            ctx.moveTo(...at(k[active]))
+            ctx.lineTo(...at(p))
+            stroke('#85ddff', 1.8, [4,3])
+            grip(p, active, side)
+          }
+        }
+        k.forEach((p,i) => grip(p, i, 'anchor'))
+      } else if (!ready) {
         if (outline.length < 24) for (const p of outline.slice(1)) dot(at(p), 3.7, '#fff')
         dot(at(outline[0]), 6, '#a5fff2')
       }

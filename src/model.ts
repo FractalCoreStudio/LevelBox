@@ -1,6 +1,7 @@
+import {applyLandscape,makeShape} from './landscape'
 import { composeRivers, generatedRiver } from './rivers'
 import { prepareTown, arrange, identify } from './planning'
-export type Sample = Point & { width?: number }
+export type Sample = Point & { width?: number; peak?:number }
 export type Knot = Sample & { incoming?: Point; outgoing?: Point }
 export const regions = { de: 'Deutschland', jp: 'Japan', gb: 'Großbritannien', us: 'USA', fr: 'Frankreich' }
 export type Region = keyof typeof regions
@@ -37,6 +38,9 @@ export type Profile = {
   crosswalk?: boolean
   arrows?: boolean
   lamps?: boolean
+  signals?: boolean
+  lightFrom?:number
+  lightTo?:number
   limit?: number
   textures?: Partial<Record<Channel, string>>
 }
@@ -53,13 +57,18 @@ export const lanes = { none: 'Keine', foot: 'Gehweg', bike: 'Radweg', both: 'Rad
 export type Lane = keyof typeof lanes
 export const stairModes = { auto: 'Automatisch', manual: 'Treppe', off: 'Stufenlos' }
 export type Stairs = keyof typeof stairModes
-export const defaultGrade = 15
+export const defaultGrade = 22
 export const laneWidth = (lane?: Lane) => (lane === 'both' ? 6 : lane === 'foot' || lane === 'bike' ? 3 : 0)
 export const hasParking = (r: Route, side: number) =>
   r.parking === 'both' || r.parking === (side < 0 ? 'left' : 'right')
 export const curbWidth = (r: Route, side: number) => r.w / 2 + laneWidth(side < 0 ? r.left : r.right)
 export const edgeWidth = (r: Route, side: number) => curbWidth(r, side) + (hasParking(r, side) ? 6.5 : 0)
+export const plotKinds = ['field', 'meadow', 'hedge'] as const
+export const isPlot = (kind: string) => (plotKinds as readonly string[]).includes(kind)
+export const crops = { grain:'Getreide', greens:'Gemüse', lavender:'Lavendel', soil:'Ackerboden' }
+export const meadows = { wild:'Blumenwiese', grass:'Grasland', dry:'Sommerwiese' }
 export type ObjectKind =
+  | (typeof plotKinds)[number]
   | 'house'
   | 'shop'
   | 'tower'
@@ -74,7 +83,27 @@ export type ObjectKind =
   | 'bench'
   | 'signpost'
   | 'rock'
+export type LandKind='ridge'|'woods'|'grassland'|'clearing'|'park'|'district'|'court'|'pond'
+export type TrailPlan={stops:Point[];seed:number;branches:number;benches:boolean;trail:'dirt'|'hike';w:number}
 export type Route = Profile & {
+  interior?:'road'|'rail'
+  boreTracks?:number
+  tunnelWays?:'none'|'foot'|'bike'|'both'
+  openCuts?:boolean
+  approach?:string
+  shape?:LandKind
+  generatedPlot?:Plot
+  tileFade?:boolean
+  seed?:number
+  rise?:number
+  cover?:number
+  trail?:TrailPlan['trail']
+  recipe?:TrailPlan
+  group?:string
+  yard?:string
+  accessFor?:string
+  harbor?:'quay'|'pier'|'finger'|'breakwater'
+  deck?:number
   id?: string
   knots?: Knot[]
   smooth?: boolean
@@ -100,11 +129,23 @@ export type Route = Profile & {
   parkAngle?: number
   lanes?: number
   forwardLanes?: number
+  cars?: number
   tracks?: number
   branch?: boolean
 }
 export const faces = { auto: 'Automatisch', front: 'Vorne', right: 'Rechts', back: 'Hinten', left: 'Links' }
 export type Item = Point & {
+  zone?:string
+  extra?:number
+  lines?:string[]
+  parent?:string
+  assetScale?: number
+  yawOffset?: number
+  crop?: keyof typeof crops
+  meadow?: keyof typeof meadows
+  cover?: number
+  rowGap?: number
+  dwell?: number
   face?: keyof typeof faces
   doorOffset?: number
   id?: string
@@ -125,6 +166,10 @@ export type Item = Point & {
 }
 export type Entity = Route | Item
 export type Settings = {
+  coastWidth?:number
+  cliffs?:number
+  datum?:number
+  ranges?:boolean
   land: 'coast' | 'valley' | 'mountains' | 'flat'
   seed: number
   size: number
@@ -133,6 +178,7 @@ export type Settings = {
   density: number
   maxSlope?: number
   town: boolean
+  autoLots?:boolean
   country?: Region
   styleSet?: Style
 }
@@ -150,8 +196,12 @@ export type Citizen = {
   enabled: boolean
 }
 export type Project = {
-  tiles?: {left:number;right:number}
+  shapes?:Route[]
+  landDelta?:[number,number][]
+  maskedTrees?:Item[]
+  tiles?: {left:number;right:number;top?:number;bottom?:number;plots?:Plot[];settings?:Record<string,TileSettings>}
   hour?: number
+  islands?: import('./island').IslandLayer[]
   islandRecipe?: import('./island').IslandRecipe
   people?: Citizen[]
   reference?: Point & { cm: number; yaw: number }
@@ -167,15 +217,19 @@ export type Project = {
   routes: Route[]
   objects: Item[]
 }
+/** Per-tile generation overrides, persisted in Project.tiles.settings under "x,z" keys. */
+export type TileSettings = Partial<Settings> & { trees?:boolean; roads?:boolean; houses?:boolean }
 export const initial: Settings = {
   land: 'coast',
   seed: 28471,
   size: 1000,
   relief: 65,
+  coastWidth:52,cliffs:18,datum:12,ranges:true,
   water: 35,
   density: 55,
   maxSlope: 32,
   town: true,
+  autoLots:true,
   country: 'de',
   styleSet: 'modern',
 }
@@ -212,43 +266,82 @@ export function noise(x: number, z: number, scale: number, seed: number) {
   )
 }
 
-export function boundsOf(p: Project){
- const left=p.tiles?.left??0,right=p.tiles?.right??0
- return {min:-500-left*1000,max:500+right*1000,nx:N*(1+left+right),count:1+left+right,center:(right-left)*500}
+export type Plot=[number,number]
+export function boundsOf(p:Project) {
+  const {left=0,right=0,top=0,bottom=0,plots}=p.tiles??{}
+  const cols=1+left+right,rows=1+top+bottom
+  return {min:-500-left*1000,max:500+right*1000,north:-500-top*1000,south:500+bottom*1000,
+    nx:N*cols,nz:N*rows,cols,rows,count:plots?.length??cols*rows,center:(right-left)*500,centerZ:(bottom-top)*500}
 }
-export function extendWorld(m:Project,side:'left'|'right'){
- const {nx,count}=boundsOf(m)
- if(count>=5)throw new Error('Maximal fünf Kacheln in einer Reihe.')
- const tiles={left:0,right:0,...m.tiles}
- const dir=side==='right'?1:-1
- const seed=(m.settings.seed+dir*104729*(tiles[side]+1))>>>0
- const terrain=generateHeight({...m.settings,seed})
- const before=m.ground??m.heights
- const merged:number[]=[]
- for(let j=0;j<=N;j++){
-   const line=before.slice(j*(nx+1),(j+1)*(nx+1))
-   const edge=dir>0?nx:0
-   const h=line[edge], slope=clamp(h-line[edge-dir],-6,6)
-   const extra:number[]=[]
-   for(let i=1;i<=N;i++){
-     const target=terrain[j*(N+1)+(dir>0?i:N-i)]
-     const t=smooth(clamp((i-1)/32))
-     extra.push(+clamp(lerp(h+slope*i*Math.exp((1-i)/5),target,t),-36,390).toFixed(3))
-   }
-   if(dir<0)merged.push(...extra.reverse())
-   merged.push(...line)
-   if(dir>0)merged.push(...extra)
- }
- tiles[side]++
- m.tiles=tiles
- if(m.ground)m.ground=merged
- m.heights=merged
- composeRivers(m)
+export function plotsOf(p:Project):Plot[] {
+  const {cols,rows}=boundsOf(p)
+  return p.tiles?.plots??Array.from({length:cols*rows},(_,i)=>[i%cols-(p.tiles?.left??0),Math.floor(i/cols)-(p.tiles?.top??0)] as Plot)
+}
+export function onMap(m:Project,x:number,z:number) {
+  if(!m.tiles?.plots){
+    const {min,max,north,south}=boundsOf(m)
+    return x>=min && x<=max && z>=north && z<=south
+  }
+  for(const [i,j] of m.tiles.plots)if(Math.abs(x-i*1000)<=500.000001 && Math.abs(z-j*1000)<=500.000001)return true
+  return false
+}
+export function neighbors(m:Project):Plot[] {
+  const plots=plotsOf(m),out:Plot[]=[]
+  if(plots.length>=9)return out
+  for(const [x,z] of plots)for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
+    const a=x+dx,b=z+dz
+    if([...plots,...out].some(([i,j])=>i===a&&j===b))continue
+    const xx=plots.map(p=>p[0]),zz=plots.map(p=>p[1])
+    if((1+Math.max(a,...xx)-Math.min(a,...xx))*(1+Math.max(b,...zz)-Math.min(b,...zz))<=25)out.push([a,b])
+  }
+  return out
+}
+export function extendWorld(m:Project,side:'left'|'right'|'top'|'bottom'|Plot) {
+  const {nx}=boundsOf(m), plots=plotsOf(m)
+  const {left=0,right=0,top=0,bottom=0}=m.tiles??{}
+  const [x,z]=Array.isArray(side)?side:side==='left'?[-left-1,0]:side==='right'?[right+1,0]:side==='top'?[0,-top-1]:[0,bottom+1]
+  if(!neighbors(m).some(([i,j])=>i===x && j===z))throw Error('Keine freie Nachbarkachel')
+  const tiles={...m.tiles,left:Math.max(left,-x),right:Math.max(right,x),top:Math.max(top,-z),bottom:Math.max(bottom,z),plots:[...plots,[x,z] as Plot]}
+  const stride=(tiles.left+tiles.right+1)*N+1
+  const dx=(tiles.left-left)*N,dz=(tiles.top-top)*N
+  const old=m.ground??m.heights
+  const merged=Array(stride*((tiles.top+tiles.bottom+1)*N+1)).fill(-36)
+  const remap=(idx:number)=>(Math.floor(idx/(nx+1))+dz)*stride+dx+idx%(nx+1)
+  for(let i=0;i<old.length;i++)merged[remap(i)]=old[i]
+  if(m.landDelta)m.landDelta=m.landDelta.map(([i,h])=>[remap(i),h])
+  const terrain=generateHeight({...m.settings,seed:(m.settings.seed+104729*x+130363*z)>>>0})
+  const base=(tiles.top+z)*N*stride+(tiles.left+x)*N
+  // Only previously occupied cells can constrain the new tile, including diagonals.
+  const surrounding=plots.filter(([u,v])=>Math.abs(u-x)<=1&&Math.abs(v-z)<=1)
+  for(let j=0;j<=N;j++)for(let i=0;i<=N;i++){
+    const idx=base+j*stride+i
+    let weight=0,total=0,nearest=Infinity
+    for(const [u,v] of surrounding){
+      const a=u<x?0:u>x?N:i,b=v<z?0:v>z?N:j
+      const d=Math.hypot(i-a,j-b)
+      if(!d){nearest=0;break}
+      if(d>33)continue
+      nearest=Math.min(nearest,d)
+      const edge=base+b*stride+a, y=merged[edge]
+      const slope=clamp(y-merged[edge+Math.sign(a-i)+Math.sign(b-j)*stride],-6,6)
+      const w=1/(d*d)
+      weight+=w
+      total+=(y+slope*d*Math.exp((1-d)/5))*w
+    }
+    if(!nearest)continue
+    const t=terrain[j*(N+1)+i]
+    merged[idx]=+clamp(weight?lerp(total/weight,t,smooth((nearest-1)/32)):t,-36,390).toFixed(3)
+  }
+  for(const layer of m.islands??[])for(let i=0;i<layer.cells.length;i+=3)layer.cells[i]=remap(layer.cells[i])
+  m.tiles=tiles
+  if(m.ground)m.ground=merged
+  m.heights=merged
+  composeRivers(m)
 }
 export function height(p: Project, x: number, z: number) {
-  const {min,nx}=boundsOf(p)
+  const {min,nx,north,nz}=boundsOf(p)
   const u = clamp((x - min) / STEP, 0, nx - 0.00001),
-    v = clamp((z + 500) / STEP, 0, N - 0.00001)
+    v = clamp((z - north) / STEP, 0, nz - 0.00001)
   const i = Math.floor(u),
     j = Math.floor(v),
     t = j * (nx + 1) + i,
@@ -260,7 +353,7 @@ export function height(p: Project, x: number, z: number) {
     ? H[t] + (H[t + 1] - H[t]) * a + (H[t + nx + 1] - H[t]) * b
     : H[t + nx + 2] + (H[t + nx + 1] - H[t + nx + 2]) * (1 - a) + (H[t + 1] - H[t + nx + 2]) * (1 - b)
 }
-export function generateHeight(s: Settings, legacyRiver = false) {
+export function generateHeight(s: Settings, legacyRiver = false,shapes?:Route[]) {
   const { seed, land } = s,
     random = rand(seed),
     phase = seed === initial.seed ? 0 : random() * 6.28
@@ -285,6 +378,22 @@ export function generateHeight(s: Settings, legacyRiver = false) {
       peak(Math.cos(t) * 431, Math.sin(t) * 429, 207 + random() * 155, 123 + random() * 166)
     }
   }
+  if(shapes&&s.ranges!==false&&peaks.length&&s.relief>0){
+    const groups=land==='coast'?[[0,1,2],[3,4],[5,6]]:land==='valley'?[[0,2,4,6,8],[1,3,5,7,9]]:
+      [[0,1,2,3,4],[4,5,6,7,8],[8,9,10,11,12],[12,13,14,15,16,0]]
+    groups.forEach((g,i)=>{
+      const anchors=g.map(idx=>{
+        const [x,z,,h]=peaks[idx]
+        return {x:clamp(x,-490,490),z:clamp(z,-490,490),peak:Math.round(h*s.relief/65)}
+      })
+      const width=Math.round(g.reduce((v,k)=>v+peaks[k][2],0)/g.length*.82)
+      const r=makeShape('ridge',anchors,seed+i,width,anchors[0].peak)
+      r.id='range'+seed+'a'+i
+      r.generatedPlot=[0,0]
+      shapes.push(r)
+    })
+    peaks.length=0
+  }
   const heights = []
   for (let j = 0; j <= N; j++)
     for (let i = 0; i <= N; i++) {
@@ -299,9 +408,9 @@ export function generateHeight(s: Settings, legacyRiver = false) {
         m = Math.max(m, k ** 1.45 * h)
       }
       const ridge = m * (1 + 0.53 * f + 0.11 * detail) + smooth(m / 48) * (17 * n(62) + 6 * detail)
-      const floor = 12 + f * 10 + 5 * n(234) + detail * 1.1
+      const floor = (s.datum??12) + f * 10 + 5 * n(234) + detail * 1.1
       let y = floor + ((ridge + 5 * f) * s.relief) / 65
-      if (land === 'flat') y = 12
+      if (land === 'flat') y = s.datum??12
       else if (land === 'mountains') {
         const d = Math.hypot((x - 100) * 1.12, z + 133) - 113 + n(63) * 15 + f * 23
         y = lerp(-17, y, smooth((d + 62) / 113))
@@ -319,7 +428,10 @@ export function generateHeight(s: Settings, legacyRiver = false) {
             293 - z + 65 * Math.sin(x / 107 + 0.35 + phase) + 42 * n(125) + detail * 11,
             423 - x + 62 * Math.sin(z / 137 + phase) + 26 * f,
           )
-          y = lerp(-27 + f * 11, y, smooth((beach + 96) / 153))
+          const cliff=smooth(((s.cliffs??18)*.018-1+.95*n(160)+.28*f)*1.8)
+          const width=s.coastWidth??52
+          const sandy=lerp(-17+f*3,3,smooth((beach+74)/77))+Math.max(0,y-3)*smooth((beach-2)/(width+9))
+          y=lerp(sandy,lerp(-22,y+16,smooth((beach+19)/24)),cliff)
         }
       }
       heights.push(+clamp(y + (35 - s.water) * 0.48, -36, 360).toFixed(2))
@@ -367,6 +479,19 @@ export function nearest(p: Point, r: Route) {
   }
   return { point, d: Math.sqrt(best), angle }
 }
+export function pierLanding(m:Project,p:Point,limit=9){
+  let best: {point:Point;route:Route;side:number}|undefined
+  for(const route of m.routes){
+    if(route.kind!=='road'&&route.kind!=='foot')continue
+    const n=nearest(p,route),s=Math.sin(n.angle),c=Math.cos(n.angle)
+    const side=(p.z-n.point.z)*c-(p.x-n.point.x)*s<0?-1:1
+    const offset=side*(edgeWidth(route,side)+(route.kind==='road'?.62:-.08))
+    const point={x:n.point.x-s*offset,z:n.point.z+c*offset}
+    const d=dist(point,p)
+    if(d<limit&&onMap(m,point.x,point.z)){best={point,route,side};limit=d}
+  }
+  return best
+}
 export function roadDistance(r: Route, p: Point) {
   const n = nearest(p, r)
   const side = (p.z - n.point.z) * Math.cos(n.angle) - (p.x - n.point.x) * Math.sin(n.angle)
@@ -392,7 +517,7 @@ export function roadside(
     if (n.d > offset + 14 || n.d >= best) continue
     const x = n.point.x - dz * offset * side,
       z = n.point.z + dx * offset * side
-    if (x<boundsOf(m).min || x>boundsOf(m).max || Math.abs(z)>500) continue
+    if (!onMap(m,x,z)) continue
     res = { x, z, angle: n.angle + (side > 0 ? Math.PI : 0) }
     best = n.d
   }
@@ -403,7 +528,7 @@ export const nearRoad = (m: Project, p: Point, margin: number) =>
 export const nearObject = (m: Project, p: Point, margin: number) =>
   m.objects.some(
     (o) =>
-      o.kind !== 'tree' && (o.x - p.x) ** 2 + (o.z - p.z) ** 2 < (Math.max(o.d, o.w) * 0.56 + margin) ** 2,
+      o.kind !== 'tree' && !isPlot(o.kind) && (o.x - p.x) ** 2 + (o.z - p.z) ** 2 < (Math.max(o.d, o.w) * 0.56 + margin) ** 2,
   )
 export function samplePath(points: Point[], gap = 4) {
   const out = [points[0]]
@@ -435,7 +560,7 @@ export function treeSite(m: Project, p: Point, width: number) {
   const y = height(m, p.x, p.z)
   const reach = clamp(width * 0.46, 3.8, 10)
   const limit = Math.tan(((m.settings.maxSlope ?? 32) * Math.PI) / 180)
-  if (y <= 0.8 || p.x-reach<boundsOf(m).min || p.x+reach>boundsOf(m).max || Math.abs(p.z)+reach>500) return false
+  if (y <= 0.8 || !onMap(m,p.x-reach,p.z)||!onMap(m,p.x+reach,p.z)||!onMap(m,p.x,p.z-reach)||!onMap(m,p.x,p.z+reach)) return false
   for (const radius of [reach * 0.38, reach]) {
     for (let i = 0; i < 8; i++) {
       const a = (i * Math.PI) / 4
@@ -474,7 +599,7 @@ export function develop(
       const t = center ? dist({ x, z }, center) : 180
       left = w + 3 + 3 * rng()
       if (
-        Math.max(Math.abs(x), Math.abs(z)) > 478 ||
+        !onMap(m,x-22,z-22) || !onMap(m,x+22,z+22) ||
         height(m, x, z) < 6 ||
         height(m, x, z) > 31 ||
         (center && t > 238) ||
@@ -496,6 +621,16 @@ export function develop(
         style: rng(),
         angle: angle + (side > 0 ? Math.PI : 0),
       })
+      const owner=m.objects.at(-1)!
+      if(m.settings.autoLots!==false && ['tower','shop'].includes(owner.kind) && r.kind==='road'){
+        const at=w/2+13
+        const lot={x:x+Math.cos(angle)*at,z:z+Math.sin(angle)*at}
+        if(onMap(m,lot.x,lot.z) && height(m,lot.x,lot.z)>2 && Math.abs(height(m,lot.x,lot.z)-height(m,x,z))<2 &&
+           !nearRoad(m,lot,7) && !nearObject(m,lot,8)){
+          m.objects.push({...lot,kind:'parking',w:18,d:13,h:1,angle:owner.angle,style:owner.style,source:r.id})
+          left+=21
+        }
+      }
     }
   }
 }
@@ -649,7 +784,7 @@ function settlement(m: Project) {
         [-217, 245],
         [-260, 302],
       ],
-      11,
+      3,
       true,
       'pier',
     )
@@ -717,19 +852,31 @@ function settlement(m: Project) {
         false,
       )
   }
+  for(const r of m.routes)if(r.kind==='pier'&&!r.harbor){
+    const landing=pierLanding(m,r.points[0],26)
+    if(landing) {
+      const p=landing.point, q=r.points.at(-1)!
+      const f=Math.min(1,63/dist(p,q))
+      const end={x:lerp(p.x,q.x,f),z:lerp(p.z,q.z,f)}
+      r.points=[p,{x:lerp(p.x,end.x,.54),z:lerp(p.z,end.z,.54)},end]
+      delete r.knots
+    }
+  }
   prepareTown(m)
   for (const r of m.routes) if (r.kind === 'road') develop(m, r, rng, 'mixed', { x: -148, z: 35 })
   if (coast) for (const r of m.routes.slice(0, 7)) develop(m, r, rng, 'mixed', { x: 233, z: -19 })
 }
 export function generate(settings: Settings, name = 'Unbenannte Karte'): Project {
+  const shapes:Route[]=[]
   const m: Project = {
     format: 'levelbox-1',
     settings: { ...settings },
     name,
-    heights: generateHeight(settings),
+    heights: generateHeight(settings,false,shapes), shapes,
     routes: [],
     objects: [],
   }
+  applyLandscape(m)
   const river = generatedRiver(settings)
   if (river) {
     m.routes.push(river)
@@ -762,6 +909,7 @@ export function generate(settings: Settings, name = 'Unbenannte Karte'): Project
   }
   m.objects.forEach((o, i) => {
     o.id = 'o' + seed + 'a' + i
+    if(o.kind==='tree')o.zone='tile0x0tree'
   })
   identify(m)
   return m
@@ -795,14 +943,14 @@ export function sculpt(
   // Smooth the previous surface, so processing order cannot tilt a hillside.
   const input = mode === 'soften' ? H.slice() : H
   const strength = clamp(power / 100)
-  const {min,nx}=boundsOf(m)
+  const {min,nx,nz,north}=boundsOf(m)
   const bounds = (x:number,max=N)=>[Math.max(0,Math.ceil((x-radius+500)/STEP)),Math.min(max,Math.floor((x+radius+500)/STEP))]
-  const [i0,i1]=bounds(p.x-min-500,nx), [j0,j1]=bounds(p.z)
+  const [i0,i1]=bounds(p.x-min-500,nx), [j0,j1]=bounds(p.z-north-500,nz)
   const routes = m.routes.filter((r) => r.kind === 'road' || r.kind === 'rail')
   for (let j = j0; j <= j1; j++)
     for (let i = i0; i <= i1; i++) {
       const x = i * STEP + min,
-        z = j * STEP - 500
+        z = j * STEP + north
       const t = 1 - Math.hypot(x - p.x, z - p.z) / radius
       if (t <= 0) continue
       const k = j * (nx + 1) + i,
@@ -842,7 +990,7 @@ export function sculpt(
             weight = 0
           for (let v = -2; v <= 2; v++)
             for (let u = -2; u <= 2; u++) {
-              if (i + u < 0 || j + v < 0 || i + u > nx || j + v > N) continue
+              if (i + u < 0 || j + v < 0 || i + u > nx || j + v > nz) continue
               const w = (3 - Math.abs(u)) * (3 - Math.abs(v))
               sum += input[k + v * (nx + 1) + u] * w
               weight += w

@@ -5,7 +5,6 @@ import {
   type Route,
   type Settings,
   STEP,
-  N,
   clamp,
   initial,
   lerp,
@@ -31,15 +30,16 @@ export function generatedRiver(s: Settings): Route | undefined {
     points: [],
   }
   for (let z = -500; z <= (s.land === 'coast' ? 400 : 500); z += 50) {
-    let x = 20 + Math.sin(z / 89 + phase) * 75 + Math.sin(z / 44 + 0.5 * phase) * 18
-    x += 27 * noise(x, z, 121, s.seed)
+    const mouth=s.land==='coast'?clamp((z-80)/240):0
+    const drift= Math.sin(z / 121 + phase)*61+Math.sin(z/79+phase*.6)*11
+    const x=20+(drift+10*noise(0,z,185,s.seed))*(1-mouth*mouth*.64)
     const reach = s.land === 'coast' ? clamp((z - 140) / 222) : 0
     const width = Math.round(
-      clamp(w + 12 * noise(x, z, 96, s.seed) + 110 * reach * reach * (3 - 2 * reach), minWidth, maxWidth),
+      clamp(w*(.78+.22*(z+500)/1000) + 6 * noise(x, z, 155, s.seed) + 64 * reach * reach * (3 - 2 * reach), minWidth, maxWidth),
     )
     r.knots!.push({ x, z, width })
   }
-  if (!reduceRiver(r, 14)) resample(r)
+  if (!reduceRiver(r, 5)) resample(r)
   return r
 }
 
@@ -93,7 +93,7 @@ export function composeRivers(m: Project) {
       : r.shore==='rock'?h*Math.sqrt(t):h*t*(2-t)
     let shaped=y
     if(offset>0&&r.shore&&r.shore!=='natural'){
-      const {nx,min}=boundsOf(m),x=min+idx%(nx+1)*STEP,z=Math.floor(idx/(nx+1))*STEP-500
+      const {nx,min,north}=boundsOf(m),x=min+idx%(nx+1)*STEP,z=Math.floor(idx/(nx+1))*STEP+north
       const natural=clamp(offset/bank)
       let blend=1
       for(const path of m.routes)if(path.kind==='road'||path.kind==='rail'){
@@ -107,13 +107,13 @@ export function composeRivers(m: Project) {
   })
 }
 export function riverCells(m:Project,r:Route,visit:(idx:number,offset:number,radius:number)=>void){
-  const {min,nx}=boundsOf(m),bank=(r.bank??18)+(r.shore==='sand'?r.beach??12:0)
+  const {min,nx,north,nz}=boundsOf(m),bank=(r.bank??18)+(r.shore==='sand'?r.beach??12:0)
     for (let i = 1; i < r.points.length; i++) {
       const a = r.points[i - 1],
         b = r.points[i]
       const margin = Math.max(a.width ?? r.w, b.width ?? r.w) * 0.5 + bank
-      const start = (u: number, v: number) => Math.max(0, Math.ceil((Math.min(u, v) - margin + 500) / STEP))
-      const end = (u: number, v: number) => Math.min(N, Math.floor((Math.max(u, v) + margin + 500) / STEP))
+      const start = (u: number, v: number) => Math.max(0, Math.ceil((Math.min(u, v) - margin - north) / STEP))
+      const end = (u: number, v: number) => Math.min(nz, Math.floor((Math.max(u, v) + margin - north) / STEP))
       const x0 = Math.max(0, Math.ceil((Math.min(a.x,b.x)-margin-min)/STEP)),
         x1 = Math.min(nx,Math.floor((Math.max(a.x,b.x)+margin-min)/STEP)),
         z0 = start(a.z, b.z),
@@ -121,7 +121,7 @@ export function riverCells(m:Project,r:Route,visit:(idx:number,offset:number,rad
       for (let j = z0; j <= z1; j++)
         for (let k = x0; k <= x1; k++) {
           const idx = j * (nx + 1) + k
-          const { d, radius } = edge(r, i, k * STEP + min, j * STEP - 500)
+          const { d, radius } = edge(r, i, k * STEP + min, j * STEP + north)
           if(d<radius+bank)visit(idx,d-radius,radius)
         }
     }

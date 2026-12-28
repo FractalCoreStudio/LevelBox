@@ -19,8 +19,8 @@ def register_level_box():
     key='LevelBox_OpenStudio'
     menus.remove_entry(path,'LevelBox',key)
     entry=u.ToolMenuEntry(name=key,type=u.MultiBlockType.MENU_ENTRY)
-    entry.set_label('Level Box | Level im Studio bearbeiten')
-    entry.set_tool_tip('Öffnet das Originalprojekt der Auswahl mit allen Webwerkzeugen im lokalen Browser.')
+    entry.set_label('Level Box Studio öffnen')
+    entry.set_tool_tip('Öffnet den andockbaren Studio-Tab mit Karte, Generator und Unreal-Übernahme.')
     entry.set_string_command(u.ToolMenuStringCommandType.PYTHON,'','import levelbox_panel; levelbox_panel.open_studio()')
     menus.extend_menu(path).add_menu_entry('LevelBox',entry)
     menus.refresh_all_widgets()

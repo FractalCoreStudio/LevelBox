@@ -1,4 +1,4 @@
-"""Level Box 0.11-dev | Editor bridge for levelbox-ue-1. No Python at runtime."""
+"""Level Box 0.12-preview | Editor bridge for levelbox-ue-1. No Python at runtime."""
 import base64
 import collections
 import json
@@ -239,6 +239,10 @@ def rebuild(owner, data=None):
     rules, alts, overrides = [dict(get(k)) for k in ('SlotMeshes','Alternates','ObjectOverrides')]
     hidden, original = set(get('HiddenSlots')), set(get('NativeSizeSlots'))
     native = get('NativeRoads') and any(r['Kind']=='road' for r in data['Routes'])
+    generated_assets = {'station', 'parking', 'bench', 'lamp', 'signpost', 'stop',
+                        'house', 'shop', 'tower', 'konbini', 'fuel', 'plaza'}
+    detailed_surfaces = {s.get('OwnerId') for s in data['Surfaces'] if s['Layer'] in generated_assets and s.get('OwnerId')}
+    use_platform = set()
     bases = collections.defaultdict(list)
     anchors = {}
     cube = u.load_asset('/Engine/BasicShapes/Cube')
@@ -254,6 +258,12 @@ def rebuild(owner, data=None):
         mesh = overrides.get(key) if s['SocketName']=='Base' else None
         if not mesh and (int(s['Seed']) ^ get('VariantSeed')) & 1:
             mesh = alts.get(slot)
+        if slot in generated_assets and key in detailed_surfaces and not mesh:
+            default = rules.get(slot)
+            # Older generator presets used a shop as a placeholder for every station.
+            if not default or (slot=='station' and default.get_path_name().split('.')[0]==ROOT+'Meshes/SM_LB_Shophouse'):
+                use_platform.add(key)
+                continue
         mesh = mesh or rules.get(slot)
         finish = ''
         if not mesh:
@@ -280,6 +290,8 @@ def rebuild(owner, data=None):
         if not a:
             raise RuntimeError('Spawn failed for '+kind)
         created.append(a)
+        if a.get_outer()!=owner.get_outer():
+            raise ValueError('Aktiviere das Sublevel der Zielkarte, bevor du sie aktualisierst.')
         a.set_actor_label('LB '+label[:90])
         a.set_folder_path('LevelBox/Generated')
         a.set_editor_property('tags',[TAG])
@@ -292,7 +304,20 @@ def rebuild(owner, data=None):
         try:
             sections = 0
             if any(buffers):
-                sections = populate_surface(spawn,data['Surfaces'],buffers,dict(get('LayerMaterials')),native,progress)
+                visible = [(layer, raw) for layer, raw in zip(data['Surfaces'],buffers)
+                           if not layer.get('OwnerId') or layer['Layer'] not in generated_assets or layer.get('OwnerId') in use_platform]
+                # Match overrides per object, then batch compatible surfaces before creating actors.
+                batches = collections.defaultdict(list)
+                single = []
+                for layer, raw in visible:
+                    if layer.get('OwnerId') and layer['Layer'] in generated_assets and not layer.get('UVs'):
+                        batches[(layer['Layer'], layer.get('MaterialKey'))].append(raw)
+                    else:
+                        single.append((layer, raw))
+                visible = single + [({'Layer':kind,'MaterialKey':mat},b''.join(parts))
+                                    for (kind,mat),parts in batches.items()]
+                sections = populate_surface(spawn,[v[0] for v in visible],[v[1] for v in visible],
+                                            dict(get('LayerMaterials')),native,progress)
             for i,r in enumerate(data['Routes']):
                 progress.enter_progress_frame(1,'Routes')
                 if progress.should_cancel():
@@ -394,7 +419,7 @@ def install():
     panel=u.ToolMenuEntry(name='LevelBox_Panel',type=u.MultiBlockType.MENU_ENTRY)
     panel.set_label('Level Box | Generator & Werkzeuge')
     panel.set_tool_tip('Karte entwerfen, Vorschau prüfen und im Level platzieren.')
-    panel.set_string_command(u.ToolMenuStringCommandType.PYTHON,'','import levelbox_panel; levelbox_panel.show()')
+    panel.set_string_command(u.ToolMenuStringCommandType.PYTHON,'','import levelbox_panel; levelbox_panel.open_workbench()')
     menu.add_menu_entry('LevelBox',panel)
     for action,label,tip in [
         ('rebuild','Level Box | Import / Reimport','Select a Map actor. Replaces only generated children.'),

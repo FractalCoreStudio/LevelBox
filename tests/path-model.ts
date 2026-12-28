@@ -7,6 +7,7 @@ import { readProject } from '../src/files'
 const m = generate({ ...initial, land: 'flat', density: 0, town: false })
 const route: Route = {
   kind: 'foot',
+  grade:15,
   w: 4,
   points: [
     { x: 0, z: 0 },
@@ -17,6 +18,8 @@ function incline(grade: number) {
   m.heights = m.heights.map((_, i) => 80 + (grade / 100) * ((i % (N + 1)) * STEP - 500))
 }
 incline(15)
+// New paths allow continuous ramps. Explicit thresholds in old projects still apply.
+assert.equal(pathProfile(m,{...route,grade:undefined}).steps,0)
 const profile = pathProfile(m, route)
 assert(profile.steps > 0 && Math.abs(profile.maxGrade - 15) < 0.00001)
 assert.equal(pathProfile(m, { ...route, grade: 16 }).steps, 0)
