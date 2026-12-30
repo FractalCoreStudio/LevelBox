@@ -220,8 +220,8 @@ export class WalkMap {
       end = goal && this.access.doors.get(goal)
     const path = a >= 0 && b >= 0 && home !== goal ? this.route(a, b) : []
     if (path.length && start?.link && end?.link) {
-      path.unshift(start.step, start.link)
-      path.push(end.link, end.step)
+      path.unshift(start.step, ...(start.approach??[]), start.link)
+      path.push(end.link, ...(end.approach??[]).slice().reverse(), end.step)
       for (let j = path.length - 1; j > 0; j--)
         if (dist(path[j], path[j - 1]) < 0.001 && Math.abs(path[j].y - path[j - 1].y) < 0.001)
           path.splice(j, 1)

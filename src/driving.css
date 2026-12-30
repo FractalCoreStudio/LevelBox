@@ -1,0 +1,32 @@
+.walking #walk-help:has([data-a="change-walk"]) {
+  width: max-content;
+  max-width: 96vw;
+  padding: 8px 12px;
+  gap: 5px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+#walk-help button[aria-pressed] {
+  padding: 6px 9px;
+  color: var(--ink);
+}
+#walk-help button[aria-pressed="true"] {
+  background: var(--green);
+  color: var(--panel);
+}
+#walk-help:has([aria-pressed]) span {
+  padding: 2px 8px;
+  color: #d3d9df;
+}
+#walk-help #ride-speed {
+  font-variant-numeric: tabular-nums;
+  min-width: 68px;
+  white-space: nowrap;
+}
+@media (max-width: 1000px) {
+  #walk-help:has([aria-pressed]) span {
+    order: 1;
+    width: 100%;
+    text-align: center;
+  }
+}

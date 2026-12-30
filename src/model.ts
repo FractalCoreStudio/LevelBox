@@ -1,3 +1,4 @@
+import { siteTown } from './frontage'
 import {applyLandscape,makeShape} from './landscape'
 import { composeRivers, generatedRiver } from './rivers'
 import { prepareTown, arrange, identify } from './planning'
@@ -118,6 +119,7 @@ export type Route = Profile & {
   w: number
   left?: Lane
   right?: Lane
+  railings?: ParkingSide
   stairs?: Stairs
   grade?: number
   lift?: number
@@ -135,6 +137,8 @@ export type Route = Profile & {
 }
 export const faces = { auto: 'Automatisch', front: 'Vorne', right: 'Rechts', back: 'Hinten', left: 'Links' }
 export type Item = Point & {
+  taxi?:boolean
+  opposite?:boolean
   zone?:string
   extra?:number
   lines?:string[]
@@ -894,6 +898,7 @@ export function generate(settings: Settings, name = 'Unbenannte Karte'): Project
     arrange(m)
   }
   if (river) m.routes.push(river)
+  if(settings.town)siteTown(m)
   const rng = rand(settings.seed),
     { density, seed } = settings
   for (let i = 0; i < density * 119; i++) {

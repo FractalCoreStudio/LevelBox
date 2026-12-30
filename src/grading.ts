@@ -273,7 +273,7 @@ export function gradedSurface(m: Project, tracks: Map<Route, Track>, paths?: Map
     const adjusted = padHeights.slice()
     const touched = new Float64Array(padHeights.length).fill(Infinity)
     for (const r of walkways) {
-      const { profile } = pathProfile(surface, r)
+      const { profile } = pathProfile(surface, r, tracks, m)
       paths.set(r, profile)
       if (r.stairs === 'manual') continue
       const radius = r.w / 2 + STEP * 1.65
@@ -292,9 +292,10 @@ export function gradedSurface(m: Project, tracks: Map<Route, Track>, paths?: Map
             const margin = Math.hypot(Math.max(0, Math.abs(across) - r.w / 2), along - clamp(along, 0, run))
             if (margin >= radius - r.w / 2 || margin >= touched[id]) continue
             touched[id] = margin
-            const weight = ease((margin - STEP * .95) / (STEP * .7))
-            const level = lerp(a.y, b.y, clamp(along / run)) - .19
-            adjusted[id] = lerp(clamp(level, h - 4.5, h + 3.5), h, weight)
+            const weight = ease((margin - STEP * 1.28) / (STEP * .37))
+            const slope = (b.y-a.y) / run
+            const level = a.y + slope * along + lerp(a.bank??0,b.bank??0,clamp(along/run))*across - .17
+            adjusted[id] = lerp(level,h,weight)
           }
         }
       }

@@ -23,12 +23,15 @@ export function platformBerth(r: Route, length: number, o: Item) {
 export function platforms(m: Project, r: Route) {
   if (!r.id) return []
   const length = r.points.reduce((sum, p, i) => i ? sum + dist(p, r.points[i - 1]) : sum, 0)
-  return m.objects.filter(o=>o.kind==='station' && (o.attached===r.id || o.lines?.includes(r.id!) || (r.yard && r.yard===o.id))).map(o=>{
+  return m.objects.filter(o=>o.kind==='station' && (o.attached===r.id || o.lines?.includes(r.id!) || (r.yard && r.yard===o.id))).flatMap(o=>{
     let f = fraction(r,o)
     const side = r.yard ? -railSide(r,o) : railSide(r,o)
     if (o.attached!==r.id && length>=11) f = platformBerth(r, length, o).center / length
     const lane = side<0 ? 0 : (r.tracks??1)-1
-    return {o,f,lane}
+    const stops=[{o,f,lane}]
+    if(o.attached===r.id && o.opposite && (r.tracks??1)>1)
+      stops.push({o,f,lane: (r.tracks??1)-1-lane})
+    return stops
   }).sort((a,b)=>a.f-b.f)
 }
 

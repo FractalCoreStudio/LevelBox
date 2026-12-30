@@ -2,7 +2,8 @@
 // Bundle from the Web 0.7 repository root with esbuild as documented.
 import {generate, initial, height, rand,boundsOf,isPlot,onMap} from './src/model'
 import {build} from './src/geometry'
-import {syncHubs} from './src/hubs'
+import {alignPlatforms,syncHubs} from './src/hubs'
+import {roadProfile,analyzeNetwork} from './src/network'
 import {planting} from './src/planting'
 import {unrealScene} from './src/unreal'
 import {composeRivers} from './src/rivers'
@@ -98,6 +99,8 @@ if(existsSync(dir+'/edits.json')){
   }
   composeRivers(m)
   m.routes=m.routes.filter(r=>!r.yard)
+  const trackMap=new Map(m.routes.filter(r=>r.kind==='road'||r.kind==='rail').map(r=>[r,roadProfile(m,r)]))
+  alignPlatforms(m,analyzeNetwork(trackMap,m.settings.size/1000).junctions)
   if(arrange(m,old)<0)throw Error('Kein freier Bauplatz nach Spline-Änderung')
   const problem=syncHubs(m,old)
   if(problem)throw Error(problem)

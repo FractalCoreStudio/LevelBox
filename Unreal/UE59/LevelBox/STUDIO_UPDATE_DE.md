@@ -1,4 +1,6 @@
-# Level Box Studio · 0.12 Preview
+# Level Box Studio · 0.12 Preview 2
+
+Im Kartenmenü **Lindenhafen testen** öffnet die [Testkarte mit Steuerung und Grenzen](VERKEHRSTEST_DE.md). **Zurück zum Projekt** stellt den vorherigen Entwurf wieder her.
 
 Diese interne Version ist für UE 5.9 unter Windows und den Offline-Editor gebaut. Für die Abnahme zuerst eine neue Karte oder eine Kopie verwenden. Den ursprünglichen Zwischenstand für den Vergleich aufbewahren. Seine lokale Speicherung ist getrennt. Um einen Entwurf daraus zu übernehmen, im Zwischenstand die Projektdatei speichern und im Studio über das Kartenmenü öffnen.
 
@@ -30,7 +32,7 @@ Beim Ersetzen einer vorhandenen Karte konnte Strg+Z im Unreal-Viewport die Quell
 | Kacheln | Auf ein freies Plus klicken, bestehende Kachel zum Neuwürfeln überfahren oder per Rechtsklick Biom, Seed und Bebauung einstellen. Das Innere der gewählten Kachel wird neu erzeugt. Vor großen Änderungen eine Projektkopie speichern. |
 | Bedienung | Die Achsen des Gizmos skalieren getrennt, der Mittelpunkt proportional, der Ring dreht. Shift mit Mausrad dreht, Strg mit Mausrad skaliert. WASD bewegt horizontal, Q und E ändern im Freiflug die Höhe. Die Schnellleiste über der Ansicht enthält die Kurvenaktionen. |
 | Darstellung | Beide Whitebox-Ansichten verwenden dunklere Straßen und hellere Gehwege. Die fünf Ansichtsoptionen sind gleich groß. Die Farblegende über der Karte entfällt. |
-| Testfahrten | Über das Personen-Symbol Gehen, Freiflug, Auto, Bus, Zug, Fahrrad oder Schiff wählen. Fahrten auf Strecken sind Kameratests. Das Schiff bewegt sich auf Wasser. Fahrzeugphysik und laufender Schiffsverkehr sind offen. |
+| Testfahrten | Im Personenmenü selbst steuern oder in Bus und Taxi mitfahren. Auto und Fahrrad haben eine eigene Lenkung. Die Schiffsvorschau nutzt gerade, freie Wasserabschnitte. Komplexe Kollisionen und Hafenmanöver bleiben offen. |
 | Export | Gesamtkarte schreibt eine nordorientierte PNG über alle Kacheln mit 2048 Pixeln an der langen Seite. Für neue UE-Karten stehen detaillierte Gebäudeflächen zur Verfügung. Eigene Mesh-Zuordnungen und vorhandene Slots haben Vorrang. Bei sehr vielen Dreiecken fällt der Export für weitere Häuser auf Meshes zurück. |
 
 ## Was geprüft ist

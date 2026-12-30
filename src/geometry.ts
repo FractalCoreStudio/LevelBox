@@ -1,6 +1,8 @@
 import {cutouts,forZone,inside} from './landscape'
-import { fraction as routeFraction } from './planning'
+import { parkingLip, streetLip, type Lip } from './connections'
 import { bays } from './hubs'
+import { fraction as routeFraction } from './planning'
+import { railSide } from './railway'
 import { planting } from './planting'
 import { isPlot } from './model'
 import {riverCells} from './rivers'
@@ -185,7 +187,7 @@ class Batch {
     }
   }
 }
-function terrain(m: Project, land: Batch, water: Batch) {
+function terrain(m: Project, land: Batch, water: Batch, survey=m, stations=new Map<Item,Landing[]>()) {
   const seed = m.settings.seed,
     rng = rand(seed)
   const verts: V[] = [],
@@ -272,7 +274,8 @@ function terrain(m: Project, land: Batch, water: Batch) {
           .multiplyScalar(0.95 + n * 0.06 + q * 0.05 + rng() * 0.06),
       )
     }
-  const tunnels = cuts(m)
+  const tunnels = cuts(survey)
+  for(const ends of stations.values())if(ends.length>1)for(const t of ends)tunnels.push(stairWell(t).cut)
   const emit: Parameters<typeof cutFace>[7] = (a, b, c) => land.tri(a.p, b.p, c.p, a.c, b.c, c.c)
   function face(a: number, b: number, c: number) {
     if (!tunnels.length || !cutFace(tunnels, verts[a], verts[b], verts[c], cols[a], cols[b], cols[c], emit))
@@ -473,21 +476,19 @@ function entryMesh(m: Project, b: Batch, paths: Batch, t: Item, e: Entrance) {
     panel(0, -0.045, 0.39, w + 0.35, 0.065, 0.66, 0x9a9284, 0xbbb2a1)
   }
   if (!link) return
-  // A shared mitre prevents a wedge opening between the landing and a diagonal path.
-  const length = dist(step, link)
-  const nx = door.z - step.z,
-    nz = step.x - door.x
-  const mx = length > 0.001 ? (step.z - link.z) / length : nx,
-    mz = length > 0.001 ? (link.x - step.x) / length : nz
-  const factor = 1 / (1 + mx * nx + mz * nz)
-  const slab = (a: typeof step, b: typeof step) => {
+  const spine = [door,step,...(e.approach??[]),link]
+  const edges = spine.map((p,i)=>{
+    const a=spine[Math.max(0,i-1)], c=spine[Math.min(spine.length-1,i+1)]
+    const angle=i<2||dist(a,c)<.001?e.angle+Math.PI/2:Math.atan2(c.z-a.z,c.x-a.x)
+    return {x:-Math.sin(angle),z:Math.cos(angle)}
+  })
+  const slab = (a: typeof step, b: typeof step,index:number) => {
     const l = dist(a, b)
     if (l < 0.001) return
-    const point = (p: typeof a, side: number): V => [
-      p.x + side * (p === step ? (nx + mx) * factor : (a.z - b.z) / l),
-      p.y + 0.032,
-      p.z + side * (p === step ? (nz + mz) * factor : (b.x - a.x) / l),
-    ]
+    const point = (p: typeof a, side: number): V => {
+      const edge=edges[p===a?index-1:index]
+      return [p.x+side*edge.x,p.y+.024,p.z+side*edge.z]
+    }
     paths.quad(point(a, -1), point(a, 1), point(b, 1), point(b, -1), 0xd6cdb9)
     // Close the edges down to terrain even when the sidewalk is raised.
     for (const s of [-1, 1]) {
@@ -511,8 +512,7 @@ function entryMesh(m: Project, b: Batch, paths: Batch, t: Item, e: Entrance) {
       }
     }
   }
-  slab(door, step)
-  slab(step, link)
+  for(let i=1;i<spine.length;i++)slab(spine[i-1],spine[i],i)
   paths.end(t)
 }
 export function roofProfile(t: Item) {
@@ -537,46 +537,126 @@ export function roofProfile(t: Item) {
     inset: style === 'japan' ? Math.min(L * 0.58, D * 0.75) : 0,
   }
 }
-function interchange(b:Batch,m:Project,o:Item,tracks:Map<Route,Track>,base:number){
-  const stops=bays(m,o,tracks)
-  if(!stops.length)return
-  const top=Math.max(base+o.h,...stops.map(q=>q.y+6.6))+1.2
-  const steel=0x304656,roof=0x26818a
-  const stair=(x:number,z:number,y:number,a:number,length:number)=>{
-    const count=Math.ceil((top-y)/.19),run=Math.min(length*.4,(top-y)*1.5)
-    for(let i=0;i<count;i++){
-      const u=(i+.5)*run/count
-      b.box(x+u*Math.cos(a),top-(i+1)*(top-y)/count-.16,z+u*Math.sin(a),run/count+.03,.21,1.9,a,0xd2d5ce)
-    }
-    b.box(x,y,z,1.6,top-y,2.1,a,steel)
-    b.box(x,top-.24,z,3,.24,3,a,0xd4d8da)
+type Landing=Item & {floor:number; apron:number; hall:boolean}
+function stationLandings(m:Project,o:Item,tracks:Map<Route,Track>):Landing[]{
+  const rail=m.routes.find(r=>r.id===o.attached&&r.kind==='rail')
+  const profile=rail&&tracks.get(rail)
+  let floor=height(m,o.x,o.z)+(o.offset??0)+1.04,apron=0
+  if(rail&&profile){
+    const pitch=rail.w/railCount(rail),side=railSide(rail,o)
+    const lane=side===1?rail.right:rail.left
+    // A continuous path doubles as the waiting strip. Keep the cycle lane clear.
+    apron=lane&&lane!=='none'?.8:Math.max(0,1.5+pitch/2-Math.min(4.5,pitch*.63)/2-.52)
+    floor=atDistance(profile,routeFraction(rail,o)*profile.at(-1)!.length).y+(lane&&lane!=='none'?.18:.39)
   }
-  const x=o.x-Math.sin(o.angle)*o.d*.39,z=o.z+Math.cos(o.angle)*o.d*.39
-  stair(x,z,base+1.04,o.angle,o.w)
-  stops.sort((a,b)=>dist({x,z},a)-dist({x,z},b))
-  let prev={x,z}
-  for(const q of stops){
-    const y=q.y+.39
-    b.box(q.x,y-1.6,q.z,q.length,1.6,q.depth,q.angle,0xcecfc8)
-    for(const side of [-1,1]){
-      const u=q.depth*.42*side
-      b.box(q.x-u*Math.sin(q.angle),y,q.z+u*Math.cos(q.angle),q.length,.03,.19,q.angle,0xffcb49)
-      for(let j=1;j<=3;j++){
-        const d=q.length*.14*j*side
-        const a=q.x+d*Math.cos(q.angle),c=q.z+d*Math.sin(q.angle)
-        const floor=height(m,a,c)-.4
-        if(floor<y-1)b.box(a,floor,c,.75,y-floor,.9,q.angle,steel)
-        if(side<0)b.box(a,y,c,.25,3.8,.25,q.angle,steel)
+  const ends:Landing[]=[{...o,floor,apron,hall:true}]
+  for(const q of bays(m,o,tracks))ends.push({...o,...q,w:q.length,d:q.depth,h:Math.max(4.6,o.h*.82),
+    apron:0,floor:q.y+.39,hall:!!q.hall})
+  return ends.sort((a,b)=>dist(o,a)-dist(o,b))
+}
+function stairWell(t:Landing){
+  const run=Math.min(8.4,t.w*.42),v=t.hall?t.d*.2:0
+  const c=Math.cos(t.angle),s=Math.sin(t.angle)
+  const point=(u:number,z:number)=>({x:t.x+u*c-z*s,z:t.z+u*s+z*c})
+  const center=point(0,v)
+  const u=([x,,z]:V)=>(x-center.x)*c+(z-center.z)*s
+  const depth=([x,,z]:V)=>(z-center.z)*c-(x-center.x)*s
+  const cut={minX:center.x-run-2,maxX:center.x+run+2,minZ:center.z-run-2,maxZ:center.z+run+2,
+    planes:[(p:V)=>u(p)+1.22,(p:V)=>run-u(p),(p:V)=>1.15-depth(p),(p:V)=>1.15+depth(p)]}
+  return {run,v,point,center,cut}
+}
+// Use the very same landing, stair and passage dimensions for the walk camera.
+// At a crossing the current floor distinguishes the passage from the rail deck.
+export function stationFloor(stations:Map<Item,Landing[]>,p:Point,foot:number){
+  for(const ends of stations.values()){
+    const bottom=Math.min(...ends.map(q=>q.floor))-4.9
+    let prev:Point|undefined
+    for(const t of ends){
+      const {center,run}=stairWell(t)
+      if(prev&&foot<bottom+1.25){
+        const dx=center.x-prev.x,dz=center.z-prev.z
+        const u=clamp(((p.x-prev.x)*dx+(p.z-prev.z)*dz)/(dx*dx+dz*dz||1))
+        if(dist(p,{x:prev.x+u*dx,z:prev.z+u*dz})<1.06)return bottom
+      }
+      prev=center
+      const c=Math.cos(t.angle),s=Math.sin(t.angle)
+      const u=(p.x-center.x)*c+(p.z-center.z)*s
+      const v=(p.z-center.z)*c-(p.x-center.x)*s
+      if(ends.length>1&&Math.abs(v)<1.07&&u>=-1.11&&u<=run)
+        return lerp(bottom,t.floor,clamp(u/run))
+      const z=(p.z-t.z)*c-(p.x-t.x)*s
+      if(Math.abs(u)<=t.w/2&&z>=-t.d/2&&z<=t.d/2+t.apron&&foot>t.floor-2)return t.floor
+    }
+  }
+}
+
+function gradeStations(m:Project,stations:Map<Item,Landing[]>){
+  const {min,north,nx,nz}=boundsOf(m)
+  for(const ends of stations.values())for(const t of ends){
+    const c=Math.cos(t.angle),s=Math.sin(t.angle),r=Math.hypot(t.w,t.d)*.5+2*STEP
+    for(let j=Math.max(0,Math.floor((t.z-north-r)/STEP));j<=Math.min(nz,(t.z-north+r)/STEP);j++)
+    for(let i=Math.max(0,Math.floor((t.x-min-r)/STEP));i<=Math.min(nx,(t.x-min+r)/STEP);i++){
+      const x=min+i*STEP-t.x,z=north+j*STEP-t.z,k=j*(nx+1)+i
+      const gap=Math.max(Math.abs(x*c+z*s)-t.w*.5,Math.abs(z*c-x*s)-t.d*.5)
+      if(gap>2*STEP||m.heights[k]<=0)continue
+      const target=clamp(m.heights[k],t.floor-1.45,t.floor-.44)
+      // Let the rail bed own its approach. Only remove high ground along that edge.
+      const level=z*c-x*s>t.d*.5?Math.min(m.heights[k],target):target
+      m.heights[k]=lerp(level,m.heights[k],clamp((gap-STEP)/STEP))
+    }
+  }
+}
+function interchange(b:Batch,ends:Landing[]){
+  const steel=0x304656,roof=0x26818a,light=0xffefb5
+  const bottom=Math.min(...ends.map(q=>q.floor))-4.9
+  let prev:Point|undefined
+  for(const t of ends){
+    const {w,d,angle:a,floor:y,apron}=t
+    const {point,center,run,v}=stairWell(t)
+    const block=(u:number,z:number,base:number,W:number,H:number,D:number,col:number)=>{
+      const p=point(u,z)
+      b.box(p.x,base,p.z,W,H,D,a,col)
+    }
+    const slab=(u0:number,u1:number,v0:number,v1:number)=>{
+      if(u1<=u0||v1<=v0)return
+      block((u0+u1)/2,(v0+v1)/2,y-1.6,u1-u0,1.6,v1-v0,0xdeddd4)
+    }
+    const left=-w/2,right=w/2,back=-d/2,front=d/2+apron
+    if(ends.length>1){
+      // Leave a real opening in both terrain and platform at every entrance.
+      slab(left,-1.22,back,front);slab(run,right,back,front)
+      slab(-1.22,run,back,v-1.15);slab(-1.22,run,v+1.15,front)
+      const rise=y-bottom,n=Math.ceil(rise/.19)
+      for(let j=0;j<n;j++)
+        block((j+.5)*run/n,v,bottom-.1,run/n+.008,(j+1)*rise/n+.1,2.25,0xadb5b8)
+      for(const sign of [-1,1]){
+        block(run/2,v+sign*1.14,bottom,run,.94+rise,.13,steel)
+        block(run/2,v+sign*1.14,y+.94,run,.08,.15,0xf2bb46)
+        block(-.61,v+sign*1.14,bottom+2.55,1.22,rise-1.61,.13,steel)
+      }
+      block(-1.21,v,bottom,.16,rise+.94,2.4,steel)
+      block(-.61,v,bottom-.25,1.23,.25,2.4,0xb7bdbe)
+      if(prev){
+        const len=dist(prev,center),a=Math.atan2(center.z-prev.z,center.x-prev.x)
+        const x=(prev.x+center.x)/2,z=(prev.z+center.z)/2
+        if(len>2.3){
+          b.box(x,bottom-.25,z,len,.25,2.38,a,0xb2b7bb)
+          b.box(x,bottom+2.48,z,len-2.2,.22,2.5,a,steel)
+          b.box(x,bottom+2.41,z,len-2.2,.07,.18,a,light)
+          for(const sign of [-1,1])b.box(x-sign*1.14*Math.sin(a),bottom,z+sign*1.14*Math.cos(a),len-2.2,2.5,.14,a,0xc0caca)
+        }
+      }
+      prev=center
+    }else slab(left,right,back,front)
+    if(t.hall)building(b,t,y-1.04,undefined,apron)
+    else{
+      block(0,d*.42,y,w,.03,.19,0xffcb49)
+      block(0,0,y+3.8,w*.96,.24,d,roof)
+      for(const sign of [-1,1]){
+        block(sign*w*.45,0,y,.24,3.8,.24,steel)
+        block(0,sign*d*.37,y+3.71,w*.9,.09,.13,light)
       }
     }
-    b.box(q.x-Math.cos(q.angle)*q.length*.27,y+3.8,q.z-Math.sin(q.angle)*q.length*.27,q.length*.42,.23,q.depth,q.angle,roof)
-    stair(q.x,q.z,y,q.angle,q.length)
-    const span=dist(prev,q),a=Math.atan2(q.z-prev.z,q.x-prev.x)
-    if(span<1)continue
-    const cx=(prev.x+q.x)/2,cz=(prev.z+q.z)/2
-    prev=q
-    b.box(cx,top-.4,cz,span,.4,2.9,a,0xd1d7d9)
-    for(const side of [-1,1])b.box(cx-Math.sin(a)*1.34*side,top,cz+Math.cos(a)*1.34*side,span,1,.12,a,steel)
   }
 }
 function parkingLot(b: Batch, m: Project, o: Item, tracks: Map<Route, Track>) {
@@ -617,30 +697,28 @@ function parkingLot(b: Batch, m: Project, o: Item, tracks: Map<Route, Track>) {
   mark(.02, 2.75, .61, .17)
   mark(.28, 2.75, .18, .64)
 
-  const road = [...tracks.keys()].find(r => r.kind === 'road' && !!r.id && r.id === (o.attached ?? o.source))
-  if (!road) return
-  const t = tracks.get(road)!, p = atDistance(t, routeFraction(road, o) * t.at(-1)!.length)
-  const alignment = Math.cos(o.angle - p.angle)
-  const side = Math.sign((o.z - p.z) * Math.cos(p.angle) - (o.x - p.x) * Math.sin(p.angle))
-  const [fx, fy, fz] = point(0, d / 2, .085)
-  const roadEdge = shift(p, side * (road.w / 2 - .05))
-  const gap = Math.hypot(fx - roadEdge.x, fz - roadEdge.z)
-  if (isBridge(road, p) || side * alignment > -.85 || gap > edgeWidth(road, side) - road.w / 2 + 11 ||
-      Math.abs(fy - roadEdge.y) > .3 + gap * .22) return
-  const n = Math.max(2, Math.ceil(gap / 1.15)), half = Math.min(2.6, w * .17)
-  const approach = (at: number, edge: number): V => {
-    const [x, , z] = point(edge, d / 2, 0)
-    const q = { x: roadEdge.x + edge * cs, z: roadEdge.z + edge * sn }
-    const X = lerp(q.x, x, at), Z = lerp(q.z, z, at)
-    const deck = lerp(roadEdge.y + .035, fy, at)
-    const y = Math.max(deck, height(m, X, Z) + .09)
-    return [X, y, Z]
+  const lip=parkingLip(o,tracks)
+  if (!lip) return
+  const half=Math.min(2.6,w*.14), n=Math.max(2,Math.ceil(lip.gap))
+  const curb=lip.width-asphaltEdge(lip.road,lip.side)
+  const rows:V[][]=[]
+  for(const depth of [lip.width-lip.road.w*.5+.08,curb,...(curb>.701?[curb-.7]:[]),0]){
+    rows.push([-half,half].map(u=>mouthPoint(lip!,depth,-lip!.side*u,.035)))
   }
-  const rows = Array.from({ length: n + 1 }, (_, i) => [approach(i / n, -half), approach(i / n, half)])
-  if (rows.some(row => row.some(([x, y, z]) => !onMap(m, x, z) || height(m, x, z) < .1 || y - height(m, x, z) > .65))) return
-  for (let i = 1; i <= n; i++) {
+  const start=rows.at(-1)!
+  for(let i=1;i<=n;i++) rows.push([-half,half].map((u,k):V=>{
+    const a=start[k], end=point(u,d/2,.085), t=i/n
+    const x=lerp(a[0],end[0],t), z=lerp(a[2],end[2],t)
+    return [x,Math.max(lerp(a[1],end[1],t),height(m,x,z)+.085),z]
+  }))
+  if (rows.some(row=>row.some(([x,,z])=>!onMap(m,x,z)||height(m,x,z)<.1))) return
+  for (let i = 1; i < rows.length; i++) {
     const [a, c] = rows[i - 1], [e, f] = rows[i]
     b.quad(a, c, f, e, asphalt)
+    if (i>=rows.length-n) for (const [p,q] of [[a,e],[c,f]]) {
+      const base=([x,y,z]:V):V=>[x,Math.min(y-.08,height(m,x,z)-.1),z]
+      b.quad(p,q,base(q),base(p),0x6d7274)
+    }
   }
 }
 
@@ -761,11 +839,8 @@ function building(b: Batch, t: Item, y: number, entry?: Entrance, apron = 0) {
 
   if (kind === 'station') {
     // Local +Z faces the track. Keep the platform edge free along its full length.
-    const steel=0x304656, trim=0x167b85, glass=0x61929d, concrete=0xc4c6bf
+    const steel=0x304656, trim=0x167b85, glass=0x61929d
     const lip=d*.5+apron
-    block(0,-1,0,w,1.9,d,0x787f82,concrete)
-    block(0,.9,apron/2,w,.14,d+apron,0xe1dfd5)
-    if(apron>0) block(0,.47,(d+apron)/2,w,.43,apron,0x999e9b)
     block(0,1.04,lip-.62,w,.025,.42,0xffc241)
     block(0,1.04,lip-1.08,w,.02,.15,0xfdf6e5)
     const bays=Math.max(2,Math.round(w/7))
@@ -774,7 +849,7 @@ function building(b: Batch, t: Item, y: number, entry?: Entrance, apron = 0) {
       block(u,1.04,-d*.04,.32,h-1.04,.32,steel)
       block(u,h-.4,0,.24,.4,d*.69,steel)
       block(u,h-.48,d*.2,.2,.08,d*.22,0xffedb5)
-      if(i>0 && i<bays) block(u,1.04,d*.2,.04,.016,d*.5,0xa0aaa8)
+      if(i>0 && i<bays && (u< -1.3||u>8.5)) block(u,1.04,d*.2,.04,.016,d*.5,0xa0aaa8)
     }
     block(0,h,0,w*.96,.25,d*.76,steel,0x82959c)
     for(const side of [-1,1]) {
@@ -803,7 +878,16 @@ function building(b: Batch, t: Item, y: number, entry?: Entrance, apron = 0) {
     return
   }
   if (kind === 'stop') {
-    block(0, -1, 0, w, 2, d, 0xcac8bd)
+    block(0, -1, apron/2, w, 2, d+apron, 0xcac8bd)
+    if(t.taxi){
+      for(const sign of [-1,1]){
+        block(w*.36*sign,1,0,.2,3.2,.2,0x2d3f4a)
+        block(w*.36*sign,3.5,0,2,.82,.16,0xffcb37)
+        for(let i=0;i<4;i++)block(w*.36*sign-.75+i*.5,3.54,.09,.25,.24,.05,0x292f33)
+      }
+      block(0,1.01,d*.41,w*.92,.035,.23,0xffcb37)
+      return
+    }
     block(0, 1, -d * 0.38, w * 0.9, h * 0.75, 0.6, 0x679394)
     for (const dir of [-1, 1]) block(w * 0.4 * dir, 1, d * 0.33, 0.5, h * 0.75, 0.5, 0x495867)
     block(0, h * 0.75 + 1, 0, w, 1, d, 0xe39c4f)
@@ -979,6 +1063,35 @@ function building(b: Batch, t: Item, y: number, entry?: Entrance, apron = 0) {
   }
 }
 // Interpolate both edges so adjoining sections share their cross-section even on bends.
+function pathRailings(b:Batch,r:Route,track:Section[]){
+  if(!r.railings||r.railings==='none'||track.length<2)return
+  const metal=0x46525b
+  for(const side of [-1,1]){
+    if(r.railings!=='both'&&r.railings!==(side<0?'left':'right'))continue
+    const u=side*(r.w/2-.09)
+    const point=(p:Node3,h:number,offset:number):V=>{
+      const v=shift(p,u+offset)
+      return [v.x,v.y+h,v.z]
+    }
+    const length=track.at(-1)!.length
+    const posts=Math.max(1,Math.ceil(length/2.2))
+    for(let i=0;i<=posts;i++){
+      const p=shift(atDistance(track,length*i/posts),u)
+      b.box(p.x,p.y-.04,p.z,.087,1.12,.087,p.angle,metal)
+    }
+    for(let i=1;i<track.length;i++){
+      const a=track[i-1],z=track[i]
+      for(const h of [.55,1.08]){
+        const face=(p:Node3)=>[point(p,h,-.04),point(p,h,.04),point(p,h-.08,.04),point(p,h-.08,-.04)]
+        const start=face(a),end=face(z)
+        for(let j=0;j<4;j++){
+          const k=(j+1)%4
+          b.quad(start[j],start[k],end[k],end[j],metal)
+        }
+      }
+    }
+  }
+}
 function pathSurface(b: Batch, m: Project, r: Route, track: Section[]) {
   const bike = r.kind === 'bike',
     w = r.w / 2
@@ -987,7 +1100,7 @@ function pathSurface(b: Batch, m: Project, r: Route, track: Section[]) {
       c = track[i]
     const edge = (t: number, u: number, y: number): V => [
       lerp(a.x - Math.sin(a.angle) * u, c.x - Math.sin(c.angle) * u, t),
-      y,
+      y + u * lerp(a.bank??0,c.bank??0,t),
       lerp(a.z + Math.cos(a.angle) * u, c.z + Math.cos(c.angle) * u, t),
     ]
     const count = c.steps || 1
@@ -1026,18 +1139,46 @@ function pathSurface(b: Batch, m: Project, r: Route, track: Section[]) {
       if (bike && i % 3 !== 0) strip(-0.075, 0.075, 0.035, 0xffefcf)
     }
   }
+  if (bike) for (const p of [track[0],track.at(-1)!]) if (p.lip) {
+    const lip = p.lip
+    // Continue the colour across the sidewalk to a cycle lane, or flare
+    // the junction onto the carriageway where no cycle lane exists.
+    const lane = bands(lip.road,lip.side).find(v=>v.kind==='bike')
+    const depth = lane ? lip.width-lane.offset-1.5 : lip.width-lip.road.w*.5+.35
+    const curb = lip.width-asphaltEdge(lip.road,lip.side)
+    const rows = [...new Set([0,Math.min(depth,curb-.7),Math.min(depth,curb),depth])].sort((a,b)=>a-b)
+    const pt=(d:number,u:number,lift=0):V=>{
+      const width=w+Math.min(1,d*.33)
+      return mouthPoint(lip,d,u*width,lift+.04)
+    }
+    for(let i=1;i<rows.length;i++){
+      const a=rows[i-1], c=rows[i]
+      b.quad(pt(a,-1),pt(a,1),pt(c,1),pt(c,-1),0xaf5042)
+      for(const s of [-1,1])b.quad(pt(a,s*.85,.02),pt(a,s*.92,.02),pt(c,s*.92,.02),pt(c,s*.85,.02),0xffefcf)
+    }
+  }
+}
+
+function mouthPoint(lip:Lip,depth:number,u:number,lift:number):V {
+  const c=Math.cos(lip.angle),s=Math.sin(lip.angle)
+  const curb=lip.width-asphaltEdge(lip.road,lip.side)
+  return [lip.x+s*depth*lip.side+c*u,lip.y+lip.slope*u-.18*clamp((depth-curb+.7)/.7)+lift,
+          lip.z-c*depth*lip.side+s*u]
 }
 
 function sidePaths(b: Batch, r: Route, t: Track, joints: Junction[]) {
+  const crossings=joints.flatMap(j=>j.kind==='crossing'?j.links.filter(l=>l.route===r).map(l=>({at:l.at,radius:j.radius})):[])
   for (const side of [-1, 1]) {
     for (const { kind, offset } of bands(r, side)) {
       for (let i = 1; i < t.length; i++) {
         const a = t[i - 1],
           c = t[i]
         if (joints.some((j) => sideGap(j, r, a, c, side))) continue
+        const curb=(p:Node3)=>crossings.reduce((h,j)=>Math.min(h,clamp((Math.abs(p.length-j.at)-j.radius)/3)),1)
+        const flush=curb(a)===0&&curb(c)===0
         const pt = (p: typeof a, u: number, y: number): V => [
           p.x - side * (offset + u) * Math.sin(p.angle),
-          p.y + y,
+          p.y + (y>0?lerp(r.kind==='road'?.008:.012,y,curb(p)):y),
           p.z + side * (offset + u) * Math.cos(p.angle),
         ]
         const band = (l: number, h: number, v: number, k: number, col: number) =>
@@ -1057,6 +1198,7 @@ function sidePaths(b: Batch, r: Route, t: Track, joints: Junction[]) {
             c.length / 3,
           )
         else band(0, 0.18, 3, 0.18, 0xa55547)
+        if(flush)continue
         if (kind === 'foot' && !r.textures?.walk) {
           // Expansion joints on a fixed spacing, independent of spline samples.
           for (let d = Math.ceil(a.length / 2) * 2; d < c.length; d += 2) {
@@ -1100,10 +1242,28 @@ function signal(b:Batch,p:Node3,dir:number){
   for(const [i,tint] of [0x205245,0x765523,0xff4025].entries())
     b.box(x,p.y+2.52+i*.375,z,.07,.29,.29,p.angle,tint)
 }
-function roundEnds(m:Project,b:Batch,r:Route,t:Track,joints:Junction[]){
+function roundEnds(m:Project,b:Batch,r:Route,t:Track,joints:Junction[],switches:RailJoin[],all:Map<Route,Track>){
+  const rail=r.kind==='rail'
+  if(dist(t[0],t.at(-1)!)<.1)return
   for(const dir of [-1,1]){
     const p=dir<0?t[0]:t.at(-1)!
-    if(isBridge(r,p)||joints.some(j=>j.links.some(l=>l.route===r&&Math.abs(l.at-p.length)<j.radius)))continue
+    if([...all].some(([bore,line])=>bore.kind==='tunnel'&&(bore.interior??'road')===r.kind&&[line[0],line.at(-1)!].some(q=>dist(p,q)<.1)))continue
+    if(isBridge(r,p)||switches.some(s=>Math.abs(s.at-p.length)<.5)||
+      joints.some(j=>j.links.some(l=>l.route===r&&Math.abs(l.at-p.length)<j.radius)))continue
+    if(rail)for(let lane=0;lane<railCount(r);lane++){
+      const end=railLane(r,p,lane)
+      const block=(d:number,u:number,y:number,w:number,h:number,depth:number,color:number)=>{
+        const q=shift(end,u)
+        b.box(q.x+dir*d*Math.cos(p.angle),p.y+y,q.z+dir*d*Math.sin(p.angle),w,h,depth,p.angle,color)
+      }
+      for(const side of [-1,1]){
+        block(.68,side*.9,0,1.9,.26,.4,0x353c42)
+        block(.48,side*.9,.25,.36,1.22,.38,0x3c4650)
+        block(.18,side*.9,1.02,.37,.45,.5,0x20262b)
+      }
+      block(.48,0,1,.34,.62,3.32,0xc34036)
+      for(const u of [-1.4,0,1.4])block(.48,u,1,.36,.63,.36,0xf5ebcf)
+    }
     const radius=r.w*.5, outer=(side:number)=>edgeWidth(r,side)+.7
     const vertex=(i:number,u:number,h:number):V=>{
       const a=p.angle+(i/20-.5)*Math.PI+(dir<0?Math.PI:0)
@@ -1115,7 +1275,7 @@ function roundEnds(m:Project,b:Batch,r:Route,t:Track,joints:Junction[]){
       const a=vertex(i,radius,0),c=vertex(i+1,radius,0)
       const q=vertex(i,radius+.7,.18),u=vertex(i+1,radius+.7,.18)
       const e=vertex(i,left,.18),f=vertex(i+1,right,.18)
-      b.tri([p.x,p.y,p.z],c,a,0x525b60)
+      b.tri([p.x,p.y,p.z],c,a,rail?0x858585:0x525b60)
       b.quad(a,c,u,q,0xb9b8ac)
       if(left>radius+.701||right>radius+.701)b.quad(q,u,f,e,0xc9c5b7)
       b.quad(e,f,vertex(i+1,right,NaN),vertex(i,left,NaN),0x93918a)
@@ -1162,9 +1322,24 @@ function roadway(
       u <= z
         ? b.quad(v(a, u, h), v(a, z, k), v(c, z, k), v(c, u, h), col)
         : b.quad(v(a, z, k), v(a, u, h), v(c, u, h), v(c, z, k), col)
-    if (rail || pier) {
-      const bed = joint?.kind === 'crossing' ? -0.06 : 0
-      strip(-w / 2, w / 2, bed, bed, rail ? 0x858585 : r.harbor==='breakwater'?0x777e85:r.harbor==='quay'?0xc5c5b9:0xc09465)
+    const pierSteps=pier&&!r.harbor&&Math.abs(c.y-a.y)>.24*(c.length-a.length)
+    if(pierSteps){
+      const n=Math.max(1,Math.ceil(Math.abs(c.y-a.y)/.18))
+      const corner=(u:number,z:number,y:number):V=>{
+        const q=atDistance(t,lerp(a.length,c.length,u))
+        const x=shift(q,z)
+        return [x.x,y,x.z]
+      }
+      for(let j=0;j<n;j++){
+        const s=j/n,e=(j+1)/n,y0=lerp(a.y,c.y,s),y1=lerp(a.y,c.y,e)
+        const y=Math.max(y0,y1),f=y0>y1?e:s
+        b.quad(corner(s,-w/2,y),corner(s,w/2,y),corner(e,w/2,y),corner(e,-w/2,y),0xbb9569)
+        b.quad(corner(f,-w/2,y0),corner(f,w/2,y0),corner(f,w/2,y1),corner(f,-w/2,y1),0x926946)
+      }
+    }else if (rail || pier) {
+      const inset=joint?.kind==='crossing'
+      const bed = inset ? .018 : 0
+      strip(-w / 2, w / 2, bed, bed, inset?0x656e70:rail ? 0x858585 : r.harbor==='breakwater'?0x777e85:r.harbor==='quay'?0xc5c5b9:0xc09465)
     } else
       b.paint(
         r,
@@ -1180,8 +1355,9 @@ function roadway(
     for (const side of [-1, 1]) {
       const u = (side * w) / 2,
         edge = side * (edgeWidth(r, side) + 0.7)
-      const gap = joint && sideGap(joint, r, a, c, side)
+      const gap = joint && (joint.kind==='crossing'||sideGap(joint, r, a, c, side))
       const shoulder = side * asphaltEdge(r, side)
+      if(joint?.kind==='crossing'&&!rail)strip(u,shoulder+side*.7,.004,.008,0x555d61)
       if ((!gap && !bridge) || pier) strip(shoulder, shoulder, 0, pier ? -.32 : -1.7, 0x949591)
       if (!gap && !rail && !pier) strip(shoulder, shoulder + side * .7, 0, .18, 0xb9b8ac)
       if (!gap && hasParking(r, side)) {
@@ -1226,19 +1402,22 @@ function roadway(
         for (const dir of [-1, 1]) {
           const x = dir * Math.min(.9, gap * .18)
           const crown = (p: Node3) => {
-            const crossing = local.find((j) => j.kind === 'crossing' && dist(j, p) < j.radius + 5)
+            const crossing = local.find((j) => j.kind === 'crossing' && Math.abs(j.links.find(l=>l.route===r)!.at-p.length) < j.radius + 5)
             if (!crossing) return 0.35
-            return 0.045 + 0.305 * clamp((dist(crossing, p) - crossing.radius) / 5)
+            return 0.045 + 0.305 * clamp((Math.abs(crossing.links.find(l=>l.route===r)!.at-p.length) - crossing.radius) / 5)
           }
           const u = x - Math.min(.115,gap*.023),
             k = x + Math.min(.115,gap*.023)
-          b.quad(v(start, u, crown(a)), v(start, k, crown(a)), v(end, k, crown(c)), v(end, u, crown(c)), 0x39454a)
+          if(joint?.kind==='crossing'){
+            b.quad(v(start,u-.18,.023),v(start,k+.18,.023),v(end,k+.18,.023),v(end,u-.18,.023),0x212b32)
+          }
+          b.quad(v(start, u, crown(a)), v(start, k, crown(a)), v(end, k, crown(c)), v(end, u, crown(c)), joint?.kind==='crossing'?0xa6b1b8:0x39454a)
           for (const d of [u, k])
             b.quad(v(start, d, crown(a)), v(start, d, 0), v(end, d, 0), v(end, d, crown(c)), 0x4c5355)
         }
       }
     } else if(pier) {
-      b.box(a.x,a.y,a.z,1,.25,w*.94,a.angle,r.harbor==='breakwater'?0x777c81:r.harbor==='quay'?0xaaa99c:0xa07952)
+      if(!pierSteps)b.box(a.x,a.y-.06,a.z,.15,.07,w*.94,a.angle,r.harbor==='breakwater'?0x777c81:r.harbor==='quay'?0xaaa99c:0xa07952)
       if(r.harbor && i%3===1)for(const dir of [-1,1]){
         const v=shift(a,w*.4*dir)
         b.box(v.x,a.y+.15,v.z,.38,.7,.38,a.angle,0x26373e)
@@ -1404,7 +1583,7 @@ function roadway(
       )
     }
   }
-  if(r.kind==='road')roundEnds(m,b,r,t,local)
+  if(r.kind==='road'||rail)roundEnds(m,b,r,t,local,switches,all)
   for (const p of parkingBays(r, t, local)) {
     const line = p.divider
     b.box(line.x, line.y + 0.1, line.z, 5.6, 0.07, 0.19, line.angle, 0xfff4cd)
@@ -1649,13 +1828,17 @@ export function build(m: Project, bake = false) {
   const turns = corners(tracks, junctions)
   const paths = new Map<Route, Section[]>()
   const graded = gradedSurface(m, tracks, paths)
-  terrain(graded, batches.terrain, batches.water)
+  const stations=new Map<Item,Landing[]>()
+  for(const o of m.objects)if(o.kind==='station')stations.set(o,stationLandings(m,o,tracks))
+  gradeStations(graded,stations)
+  terrain(graded, batches.terrain, batches.water,m,stations)
   const access = walkAccess(m, tracks, junctions, graded, paths)
   for (const r of m.routes) {
     if (r.kind === 'river') continue
     if (r.kind === 'foot' || r.kind === 'bike') {
       const profile = paths.get(r)!
       pathSurface(batches.paths, graded, r, profile)
+      pathRailings(batches.paths,r,profile)
       if(r.lamps||r.signals){
         const end=profile.at(-1)!.length
         for(let d=Math.min(12,end/2);d<end;d+=25)if(r.lamps&&inSection(r,d,end))
@@ -1743,8 +1926,8 @@ export function build(m: Project, bake = false) {
       b.end(o)
       continue
     }
-    if ((o.kind === 'station' || o.kind === 'stop') && (o.offset ?? 0) > 1.5) {
-      const base = o.kind === 'station' ? batches.rail : batches.road
+    if (o.kind === 'stop' && (o.offset ?? 0) > 1.5) {
+      const base = batches.road
       const top = height(m, o.x, o.z) + (o.offset ?? 0)
       const rows = Math.max(2, Math.ceil(o.w / 18))
       for (let j = 0; j < rows; j++)
@@ -1771,18 +1954,13 @@ export function build(m: Project, bake = false) {
       const door = access.doors.get(o)
       const base=o.kind==='lamp'||facade(o)||o.kind==='bench'||o.kind==='signpost'?height(graded,o.x,o.z)+(o.offset??0):y
       if(o.kind==='lamp')lights.push({x:o.x-Math.sin(o.angle)*2*o.d,y:base+o.h*.96,z:o.z+Math.cos(o.angle)*2*o.d,angle:o.angle,id:o.id??'',layer:'buildings'})
-      let apron=0
-      if(o.kind==='station' && o.attached) {
-        const rail=m.routes.find(r=>r.id===o.attached && r.kind==='rail')
-        if(rail) {
-          const gap=rail.w/(rail.tracks??1)
-          // Project the waiting edge up to the nearest running track.
-          const clearance=Math.min(4.5,gap*.63)/2+.52
-          apron=Math.max(0,1.5+gap/2-clearance)
-        }
-      }
-      building(b, o, base, door, apron)
-      if(o.kind==='station')interchange(b,m,o,tracks,base)
+      if(o.kind==='station')interchange(b,stations.get(o)!)
+      else if(o.kind==='stop'&&o.attached){
+        const road=m.routes.find(r=>r.kind==='road'&&r.id===o.attached)
+        const lip=road&&streetLip(road,tracks.get(road)!,o)
+        const aligned=lip&&Math.abs(lip.gap-o.d/2)<1.8&&Math.cos(lip.angle-o.angle)*lip.side<-.97
+        building(b,o,aligned?lip.y-1:base,door,aligned?Math.max(0,lip.gap-o.d/2):0)
+      }else building(b,o,base,door)
       if (door) entryMesh(graded, b, batches.paths, o, door)
       batches.paths.end(o)
     }
@@ -1804,7 +1982,7 @@ export function build(m: Project, bake = false) {
   }
   instanceForest(root, ownership, graded)
   if (bake) bakeForest(root)
-  return { root, ownership, tracks, paths,junctions, access, graded,lights }
+  return { root, ownership, tracks, paths,junctions, access, graded,lights,stations }
 }
 
 // Swept shells, recessed glazing, running gear and a cab at either end.

@@ -61,7 +61,8 @@ export function readProject(text: string): Project {
       p.objects.length > 15000 ||
       !p.objects.every(
         (o) =>
-          (o.dwell === undefined || (o.kind === 'station' && valid(o.dwell, 0, 120))) &&
+          (o.dwell === undefined || (o.kind === 'station' && valid(o.dwell, 0, 120)) || (o.kind==='stop'&&valid(o.dwell,4,30))) &&
+          (o.taxi===undefined||o.kind==='stop'&&typeof o.taxi==='boolean') &&
           (o.face === undefined || (typeof o.face === 'string' && Object.hasOwn(faces, o.face))) &&
           (o.doorOffset === undefined || valid(o.doorOffset, -75, 75)) &&
           point(o) &&
@@ -106,6 +107,7 @@ export function readProject(text: string): Project {
                 typeof l === 'string' &&
                 Object.hasOwn(lanes, l)),
           ) &&
+          (r.railings===undefined || r.kind==='foot' && ['none','left','right','both'].includes(r.railings)) &&
           (r.stairs === undefined ||
             (r.kind === 'foot' && typeof r.stairs === 'string' && Object.hasOwn(stairModes, r.stairs))) &&
           (r.grade === undefined || valid(r.grade, 1, 100)) &&

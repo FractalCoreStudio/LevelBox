@@ -31,6 +31,7 @@ export type Entrance = {
   offset: number
   face: Item['face']
   step: GroundPoint
+  approach?: GroundPoint[]
   link?: GroundPoint
   route?: Route
   length: number
@@ -62,7 +63,7 @@ export function walkAccess(
     spans: WalkSpan[] = []
   for (const route of m.routes) {
     if (route.kind === 'foot' || route.kind === 'pier') {
-      const path = route.kind === 'foot' ? paths?.get(route) ?? pathProfile(graded, route).profile : tracks.get(route)!
+      const path = route.kind === 'foot' ? paths?.get(route) ?? pathProfile(graded, route, tracks, m).profile : tracks.get(route)!
       for (let j = 1; j < path.length; j++) {
         const a = path[j - 1],
           b = path[j]
@@ -118,12 +119,12 @@ export function walkAccess(
     if (o.kind === 'parking') continue
     const limit = (o.kind==='station'?65:42) + Math.hypot(o.w, o.d) / 2
     const nearby = spans.filter(
-      (s) => !s.crossing && !s.elevated && Math.abs(o.x - s.a.x) < limit && Math.abs(o.z - s.a.z) < limit,
+      (s) => !s.crossing && !s.elevated && !s.stairs && Math.abs(o.x - s.a.x) < limit && Math.abs(o.z - s.a.z) < limit,
     )
     const obstacles = lots.filter((t) => t !== o && dist(o, t) < limit + Math.hypot(t.w, t.d) / 2)
     const avoid = roads.filter((r) => nearest(o, r).d < limit + r.w / 2)
     const choices =
-      o.face && o.face !== 'auto' ? [o.face] : (Object.keys(wallAngles) as (keyof typeof wallAngles)[])
+      o.face && o.face !== 'auto' ? [o.face] : o.kind==='station' ? (['back','left','right'] as const) : (Object.keys(wallAngles) as (keyof typeof wallAngles)[])
     let best = Infinity,
       chosen = entry(facade(o)?graded:m, o, choices[0])
     // Keep centred entrances where possible. If the centre is obstructed,
@@ -143,34 +144,41 @@ export function walkAccess(
           const len = dist(p, link)
           const score =
             len +
-            (f === 'front' ? 0 : 1.75) +
+            (s.route.accessFor && s.route.accessFor===o.id ? -12 : 0) +
+            (f === (o.kind==='station'?'back':'front') ? 0 : 1.75) +
             ((o.source || o.attached) && s.route.id !== (o.source ?? o.attached) ? 6 : 0)
           if (score >= best || len > (o.kind==='station'?56:36) || Math.abs(link.y - p.y) > 0.75 + len * 0.34) continue
           const outward = -(link.x - p.x) * Math.sin(door.angle) + (link.z - p.z) * Math.cos(door.angle)
-          if (outward < len * 0.28) continue
+          if (outward + .001 < len * 0.28) continue
           let valid = true
-          const n = Math.max(1, Math.ceil(len))
+          const n = Math.max(1, Math.ceil(len/1.3)), approach: GroundPoint[] = []
+          const arm = Math.min(4,len*.35)
+          const step = { ...p, y: lerp(p.y, link.y, 1 / (1 + len)) }
+          let length = 1, prev = step
           for (let i = 0; i <= n; i++) {
-            const x = lerp(p.x, link.x, i / n),
-              z = lerp(p.z, link.z, i / n),
+            // Ease out along the wall normal before turning toward the sidewalk.
+            const u=i/n, v=1-u, t=u*u*(2-u), lead=3*u*v*v*arm
+            const x = lerp(p.x, link.x,t) - Math.sin(door.angle)*lead,
+              z = lerp(p.z, link.z,t) + Math.cos(door.angle)*lead,
               q = { x, z },
-              h = Math.min(height(m, x, z), height(graded, x, z))
+              h = height(graded, x, z), y=lerp(step.y,link.y,u)
             if (
               !onMap(m,x,z) ||
               h < 0.1 ||
-              h > lerp(p.y, link.y, i / n) + 0.12 ||
+              h > y + (i===0||i===n?.12:1.6) ||
               obstacles.some((lot) => footprint(lot, q, 0.95)) ||
               avoid.some((r) => nearest(q, r).d < r.w / 2 + 0.38)
             ) {
               valid = false
               break
             }
+            if (i>0 && i<n) approach.push({x,z,y:Math.max(h+.11,y)})
+            length += dist(prev,q)
+            prev={x,z,y}
           }
           if (!valid) continue
           best = score
-          // Blend the first metre into the path, including a path drawn directly from the doorstep.
-          const step = { ...p, y: lerp(p.y, link.y, 1 / (1 + len)) }
-          chosen = { ...door, step, link, route: s.route, length: len + 1 }
+          chosen = { ...door, step, approach, link, route: s.route, length }
         }
       }
     }

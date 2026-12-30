@@ -1,6 +1,6 @@
 {
   "name": "levelbox",
-  "version": "0.12.0-preview.1",
+  "version": "0.12.0-preview.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -17,6 +17,11 @@
     "test:landscape": "node tests/landscape.mjs",
     "test:landscape-model": "esbuild tests/landscape-model.ts --bundle --platform=node --format=esm --outfile=test-results/landscape-model.mjs && node test-results/landscape-model.mjs",
     "portable": "node scripts/portable.mjs",
+    "demo": "esbuild scripts/mobility-demo.ts --bundle --platform=node --format=cjs --outfile=test-results/demo.cjs && node test-results/demo.cjs",
+    "test:studio-bridge": "node tests/embedded-update.mjs",
+    "test:pen": "node tests/pen.mjs",
+    "test:mobility": "node tests/mobility.mjs",
+    "test:transit-quality": "esbuild tests/transit-quality-model.ts --bundle --platform=node --format=cjs --outfile=test-results/transit-quality.cjs && node test-results/transit-quality.cjs",
     "test:paths": "node tests/paths.mjs",
     "test:studio": "node tests/studio.mjs",
     "test:studio-model": "esbuild tests/studio-model.ts --bundle --platform=node --format=esm --outfile=test-results/studio-model.mjs && node test-results/studio-model.mjs",

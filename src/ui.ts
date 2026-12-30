@@ -2,6 +2,7 @@ import { connections as nearbyLines,stationOwner,type endpointStations } from '.
 import { platforms, stationName } from './railway'
 import { N, boundsOf, nearest, neighbors, plotsOf, crops, meadows, isPlot } from './model'
 import { degrees } from './transform'
+import { knots } from './planning'
 import {
   Anchor, Car, Ship, Plane, Paintbrush, Waypoints,
   PenTool,
@@ -46,6 +47,7 @@ import {
   Eraser,
   ChevronDown,
   ChevronUp,
+  ChevronLeft,
   ChevronRight,
   Minus,
   Plus,
@@ -249,7 +251,7 @@ export const dims = {
   trail:'hike' as 'hike'|'dirt',automatic:true,blockKind:'park' as 'park'|'court'|'district'|'pond',replaceLots:false,
   pierLength:72,berths:4,breakwater:true,
   treeSize:100, spacingTrees:7,
-  autoParking:false,autoBus:false,autoAccess:true,
+  cycleRoute:true,taxi:false,autoParking:false,autoBus:false,autoTaxi:false,autoAccess:true,
   sides: 'off',
   smooth: false,
   align: true,
@@ -257,7 +259,7 @@ export const dims = {
   railRight: 'none' as Lane,
   left: 'foot' as Lane,
   right: 'foot' as Lane,
-  stairs: 'auto' as Stairs,
+  stairs: 'auto' as Stairs, railings:'none' as keyof typeof parkingSides,
   grade: defaultGrade,
   lift: 3,
   base: 'auto' as Base,
@@ -450,16 +452,16 @@ export function panel(
   back: boolean,
 ) {
   el('#inspector').innerHTML = `<section class="surface">
- <button class="title" data-a="collapse">${icon(im, 20)}<strong>${heading}</strong>${icon(fold ? ChevronDown : ChevronUp, 17)}</button>
+ <button class="title" data-a="collapse" aria-expanded="${!fold}">${icon(im, 20)}<strong>${heading}</strong>${icon(fold ? ChevronDown : ChevronUp, 17)}</button>
  ${fold ? '' : `<div class="content">${body}${back ? textBtn('tool-select', Sparkles, 'Zum Generator', 'back full') : ''}</div>`}</section>
- <section class="surface"><button class="title" data-a="layers">${icon(Layers, 19)}<strong>Ebenen</strong>${icon(expanded ? ChevronUp : ChevronDown, 17)}</button>
- ${expanded ? `<div id="layers">${(Object.keys(layers) as Layer[]).map((k) => `<button class="line ${hidden.has(k) ? 'off' : ''}" data-a="layer-${k}">${icon(layerIcons[k], 16)}${layers[k]}${icon(hidden.has(k) ? EyeOff : Eye, 16)}</button>`).join('')}</div>` : ''}</section>`
+ <section class="surface"><button class="title" data-a="layers" aria-expanded="${expanded}">${icon(Layers, 19)}<strong>Ebenen</strong>${icon(expanded ? ChevronUp : ChevronDown, 17)}</button>
+ ${expanded ? `<div id="layers">${(Object.keys(layers) as Layer[]).map((k) => `<button class="line ${hidden.has(k) ? 'off' : ''}" data-a="layer-${k}" aria-pressed="${!hidden.has(k)}">${icon(layerIcons[k], 16)}${layers[k]}${icon(hidden.has(k) ? EyeOff : Eye, 16)}</button>`).join('')}</div>` : ''}</section>`
 }
 export const generatorIcon = Sparkles
 function sideOptions(v: { left?: Lane; right?: Lane }) {
   const quick = (k: Lane, label: string) =>
     `<button data-a="edges-${k}" class="${v.left === k && v.right === k ? 'picked' : ''}">${label}</button>`
-  return `<div class="road-sides"><strong>Seitenwege</strong><div class="edge-buttons">${quick('none', 'Ohne')}${quick('foot', 'Gehwege')}${quick('both', 'Rad + Fuß')}</div>${choice('Links', 'left', v.left ?? 'none', lanes)}${choice('Rechts', 'right', v.right ?? 'none', lanes)}</div>`
+  return `<div class="road-sides"><div class="edge-buttons">${quick('none', 'Ohne')}${quick('foot', 'Gehwege')}${quick('both', 'Rad + Fuß')}</div>${choice('Links', 'left', v.left ?? 'none', lanes)}${choice('Rechts', 'right', v.right ?? 'none', lanes)}</div>`
 }
 function furniture(v:Partial<Route>){
  return fold('lighting','Laternen & Ampeln',
@@ -522,11 +524,11 @@ function networkOptions(mode: 'road' | 'rail', v: Partial<Route>, creating = fal
   const profile = rail
     ? range('Zugtempo',creating?'railSpeed':'limit',creating?dims.railSpeed:v.limit??80,15,160,' km/h') +
       range('Wagen pro Zug','cars',v.cars??3,1,6,'')
-    : choice('Land', 'region', v.region ?? 'de', regions) +
-      fold(
+    : fold(
         'mark',
         'Verkehr & Markierungen',
-        choice('Fahrseite', 'traffic', v.traffic ?? 'right', { right: 'Rechts', left: 'Links' }) +
+        choice('Land', 'region', v.region ?? 'de', regions) +
+          choice('Fahrseite', 'traffic', v.traffic ?? 'right', { right: 'Rechts', left: 'Links' }) +
           range('Tempo', 'limit', v.limit ?? 50, 10, 130, ' km/h') +
           choice('Mittellinie', 'line', v.line ?? 'dash', {
             dash: 'Gestrichelt',
@@ -547,13 +549,13 @@ function networkOptions(mode: 'road' | 'rail', v: Partial<Route>, creating = fal
           )
           .join('') + textBtn('profiles', Save, 'Profile verwalten', 'secondary full'),
       )
-  return profile + lines + branch + support + parking
+  return lines + branch + support + parking + (rail ? fold('train-service','Zugbetrieb',profile) : profile)
 }
 
-function stairsOptions(v: { stairs?: Stairs; grade?: number; lift?: number }) {
+function stairsOptions(v: { railings?:keyof typeof parkingSides; stairs?: Stairs; grade?: number; lift?: number }) {
   const mode = v.stairs ?? 'auto'
   return (
-    choice('Stufen', 'stairs', mode, stairModes) +
+    choice('Geländer','railings',v.railings??'none',parkingSides) + choice('Stufen', 'stairs', mode, stairModes) +
     (mode === 'auto'
       ? range('Ab Steigung', 'grade', v.grade ?? defaultGrade, 5, 50)
       : mode === 'manual'
@@ -621,10 +623,10 @@ export function toolOptions(
   const spec = subtools[tool]
     .map(
       (k) =>
-        `<button data-a="mode-${k}" class="${k === mode ? 'picked' : ''}">${icon(names[k][1], 20)}${names[k][0]}</button>`,
+        `<button data-a="mode-${k}" aria-pressed="${k === mode}" class="${k === mode ? 'picked' : ''}">${icon(names[k][1], 20)}${names[k][0]}</button>`,
     )
     .join('')
-  let content = `<div class="subtools ${tool}">${spec}</div>`
+  let content = started?'':`<div class="subtools ${tool}">${spec}</div>`
   const size = () => range('Pinselradius', 'radius', dims.radius, 12, 160, ' m', undefined, scale)
   const width = () => range('Breite', 'w', dims.w, 6, 56, ' m', undefined, scale)
   let hint = 'Klicke zum Platzieren. Mit R drehst du das Objekt.'
@@ -742,21 +744,23 @@ export function toolOptions(
           ? range('Breite', 'w', dims.w, 1, 16, ' m', undefined, scale)
           : width()) + toggle('Automatische Tangenten', 'smooth', dims.smooth)
     if (mode === 'road' || mode === 'rail') content += networkOptions(mode, dims, true)
-    if (mode === 'rail') content += sideOptions({ left: dims.railLeft, right: dims.railRight })
+    if (mode === 'rail') content += fold('sides','Geh- und Radwege',sideOptions({ left: dims.railLeft, right: dims.railRight }))
     if (mode === 'foot') content += stairsOptions(dims)
+    if(mode==='bike')content+=toggle('Hindernisse umfahren','cycleRoute',dims.cycleRoute)
     if(mode==='foot'||mode==='bike')content+=furniture(dims)
     if (mode === 'road')
       content +=
-        sideOptions(dims) +
-        choice('Bebauung', 'sides', dims.sides, {
+        fold('sides','Geh- und Radwege',sideOptions(dims)) +
+        fold('frontage','Bebauung',choice('Bebauung', 'sides', dims.sides, {
           off: 'Keine',
           house: 'Häuser',
           shop: 'Läden',
           mixed: 'Gemischt',
         }) +
-        choice('Baustil', 'architecture', dims.architecture, styles)
-    hint = 'Klicken setzt einen Anker. Halten und ziehen formt die Kurve. Enter oder Doppelklick schließt ab.'
+        choice('Baustil', 'architecture', dims.architecture, styles))
+    hint = 'Ziehen formt die Kurve. Shift rastet in 45°-Schritten ein. Enter schließt ab.'
     if (mode === 'foot' && dims.stairs === 'manual') hint += ' Die Zusatzhöhe steigt in Zeichenrichtung an.'
+    if(mode==='bike')hint+=' Die Umfahrung sucht flachere Passagen zwischen Klickpunkten. Gezogene Tangenten haben Vorrang.'
     if (mode === 'road') hint += ' Links und rechts gelten in Zeichenrichtung.'
     if ((mode === 'road' || mode === 'rail') && dims.branch) hint += ' Starte auf der vorhandenen Strecke.'
     if(mode==='river'){
@@ -777,20 +781,21 @@ export function toolOptions(
   } else {
     content += transformBar(dims)
     if(mode==='tree') content+=treeMix()
+    if(mode==='stop') content+=toggle('Taxistand statt Bushalt','taxi',dims.taxi)
     content += dimensions(dims, mode as Item['kind'], scale)
     if (tool === 'building') content += architecture(undefined, undefined, mode)
     if (['parking', 'fuel', 'konbini', 'stop'].includes(mode)) {
       content += toggle(mode==='stop'?'An Strecke ausrichten':'An Straße ausrichten','align',dims.align)
       if (dims.align)
         hint = ['station', 'stop'].includes(mode)
-          ? 'Zum Platzieren neben die Strecke klicken. Der Bahnsteig folgt beim Setzen ihrer Höhe.'
+          ? 'Am Gleis entsteht ein Haltepunkt mit Zughalt, an der Straße ein Bushalt.'
           : 'In Straßennähe zeigt die Einfahrt zur Fahrbahn. Klicke zum Platzieren.'
     }
   }
   if (mode === 'station') {
     content += range('Aufenthalt','dwell',dims.dwell,0,120,' s')
-    hint = 'Neben ein Gleis klicken. Die Seite bestimmt den Bahnsteig. Bei 0 s fahren die Züge durch.'
-    content+=toggle('Bushalt an Straße','autoBus',dims.autoBus)
+    hint = 'Wähle die Bahnsteigseite am Gleis. Kurven werden am Bahnhof begradigt. Bei 0 s fahren Züge durch.'
+    content+=toggle('Bushalt an Straße','autoBus',dims.autoBus)+toggle('Taxistand an Straße','autoTaxi',dims.autoTaxi)
   }
   if(['station','shop','house','tower','plaza'].includes(mode)){
     content+=toggle('Zuweg und Treppe','autoAccess',dims.autoAccess)+toggle('Parkplatz an Straße','autoParking',dims.autoParking)
@@ -803,7 +808,15 @@ export function toolOptions(
   }
   if (tool === 'water' || tool === 'terrain')
     content += textBtn('island-open', TreePalm, 'Insel erstellen', 'secondary full')
-  return content + `<p class="hint">${hint}</p>`
+  if (started && content.includes('data-a="finish"')) {
+    const minimum = ['woods','grassland','clearing'].includes(mode) ? 3 : 2
+    if (count < minimum) {
+      const remaining = minimum-count
+      const next = remaining === 1 ? 'Noch 1 Punkt' : 'Noch '+remaining+' Punkte'
+      content = content.replace(/data-a="finish">[\s\S]*?<\/button>/, 'data-a="finish" disabled title="Weitere Punkte auf der Karte setzen">'+icon(PenTool,16)+next+'</button>')
+    }
+  }
+  return content + (hint ? fold('tips','Bedienung',`<small>${hint}</small>`) : '')
 }
 function dimensions(
   d: { w: number; d: number; h: number; rotate: number },
@@ -816,9 +829,9 @@ function dimensions(
       range('Drehung', 'rotate', d.rotate, 0, 360, '°')
     )
   if (k === 'station')
-    return range('Bahnsteiglänge','w',d.w,18,100,' m',undefined,scale) +
-      range('Tiefe','d',d.d,8,26,' m',undefined,scale) +
-      range('Dachhöhe','h',d.h,5,14,' m',undefined,scale) +
+    return range('Bahnsteiglänge','w',d.w,12,100,' m',undefined,scale) +
+      range('Tiefe','d',d.d,6,26,' m',undefined,scale) +
+      range('Dachhöhe','h',d.h,4,14,' m',undefined,scale) +
       (('attached' in d && d.attached) || (!('kind' in d) && dims.align) ? '' : range('Drehung','rotate',d.rotate,0,360,'°'))
   const service = ['parking', 'fuel', 'konbini'].includes(k)
   let body = range('Breite', 'w', d.w, service ? 18 : 5, 80, ' m', undefined, scale)
@@ -834,16 +847,21 @@ function sectionButton(section?: number) {
     (section === undefined ? '' : '<p class="hint">' +
       (section < 0 ? 'Klicke den ersten Anker an.' : 'Von Punkt ' + (section + 1) + ' bis zum nächsten gewählten Anker.') + '</p>')
 }
-export function editLine(r:Route,scale:number,side:string,magnet:boolean, section?:number){
- const len=r.points.slice(1).reduce((d,v,i)=>d+Math.hypot(v.x-r.points[i].x,v.z-r.points[i].z),0)
- const snaps=['road','foot','bike','rail'].includes(r.kind)
- return '<div class="lb-line"><div class="line"><strong>Verlauf</strong><small>'+ (len*scale).toFixed(1)+' m</small></div>'+
-  (side?'<button class="action primary full" data-a="extend-done">Verlängern beenden</button><small>Setze den nächsten Punkt. Esc bricht ab.</small>':
-  '<small>Endpunkt oder grünes Plus anklicken, um den nächsten Abschnitt zu wählen.</small>')+
-  (r.kind==='road'?'<small>Türkise Raute zieht die Kreuzung. Beim Heranzoomen lassen sich die Zufahrten einzeln formen.</small>':'')+sectionButton(section)+(snaps?snapOptions(magnet,r.kind==='rail'):'')+'</div>'
+export function editLine(r:Route, scale:number, side:string, magnet:boolean, section?:number, shape:'bezier'|'straight'|'tangent'='bezier') {
+  const len = r.points.slice(1).reduce((d,v,i) => d + Math.hypot(v.x-r.points[i].x,v.z-r.points[i].z), 0)
+  const snaps = ['road','foot','bike','rail'].includes(r.kind)
+  const title = {bezier:'Bézier',straight:'Gerade',tangent:'Tangente'}[shape]
+  const step = side ? '<div class="extension" role="status">'+icon(shape==='straight'?MoveRight:shape==='bezier'?PenTool:Spline,17)+
+    (side==='first'?'Start':'Ende')+' · '+title+btn('extend-done', X, 'Verlängern abbrechen · Esc')+'</div>'+
+    '<small>'+(shape==='straight'?'Ziel anklicken. Shift rastet in 45°-Schritten ein.':shape==='tangent'?'Ziel setzen. Der Anschluss folgt der bisherigen Richtung.':'Ziel setzen und ziehen, um die Kurve zu formen.')+'</small>' : ''
+  return '<div class="lb-line route-status"><div class="line"><strong>'+ (len*scale).toFixed(1)+' m</strong><small>'+
+    knots(r).length+' Anker</small>'+(snaps?snapOptions(magnet,r.kind==='rail'):'')+'</div>'+step+
+    (section !== undefined ? sectionButton(section) : '')+'</div>'
 }
 export function snapOptions(on:boolean,rail=false){
- return '<button class="action secondary full lb-magnet '+(on?'enabled':'')+'" aria-pressed="'+on+'" data-a="magnet">'+icon(Magnet,15)+(rail?' Gleisfang ':' Straßenfang ')+(on?'an':'aus')+'</button>'
+ const label = rail ? 'Gleisfang' : 'Straßenfang'
+ const tip = label + (on ? ' ausschalten' : ' einschalten')
+ return '<button class="action secondary lb-magnet '+(on?'enabled':'')+'" aria-pressed="'+on+'" data-tip="'+tip+'" data-a="magnet">'+icon(Magnet,15)+label+'</button>'
 }
 export function selection(o: Entity, map: Project, active = 0, entrance?: Entrance, xray = false) {
   const scale = map.settings.size / 1000
@@ -854,7 +872,7 @@ export function selection(o: Entity, map: Project, active = 0, entrance?: Entran
       (ridge?range('Gipfel '+(i+1),'peak',k.peak??o.rise??80,0,460,' m',undefined,scale)+range('Flankenradius','w',o.w,15,350,' m',undefined,scale):
        ['park','woods','grassland'].includes(o.shape)?range('Dichte','cover',o.cover??75,5,100,'%'):'')+
       toggle('Automatische Tangenten','smooth',o.smooth!==false)+
-      textBtn('remove-knot',Minus,'Anker entfernen','secondary full')+textBtn('delete',Trash2,zoneLabels[o.shape]+' entfernen','danger full')
+      textBtn('delete',Trash2,zoneLabels[o.shape]+' entfernen','danger full')
   }
   if (o.kind === 'tunnel')
     return (
@@ -870,21 +888,20 @@ export function selection(o: Entity, map: Project, active = 0, entrance?: Entran
       i = Math.min(active, k.length - 1)
     return (
       `<div class="river-head">${icon(MoveHorizontal, 17)} Flussbreite <b>Punkt ${i + 1} / ${k.length}</b></div>` +
-      '<div class="lb-pair river-steps">'+textBtn('river-prev-node',Minus,'Zurück','secondary')+'<strong>'+(i+1)+' / '+k.length+'</strong>'+textBtn('river-next-node',Plus,'Weiter','secondary')+'</div>'+
-      '<div class="river-shapes">'+['Bach','Fluss','Strom'].map((v,j)=>'<button data-a="river-size-'+j+'">'+v+'</button>').join('')+'</div>'+
+
       range('Breite am Punkt', 'nodeWidth', k[i].width ?? o.w, minWidth, maxWidth, ' m', undefined, scale) +
       textBtn('equal-width', MoveHorizontal, 'Auf alle Punkte anwenden', 'secondary full') +
+      fold('river-shape', 'Profil für den ganzen Fluss',
+        '<div class="river-shapes">'+['Bach','Fluss','Strom'].map((v,j)=>'<button data-a="river-size-'+j+'">'+v+'</button>').join('')+'</div>'+
+        '<small>Ersetzt Breite, Tiefe und Uferbreite entlang des gesamten Verlaufs.</small>') +
       riverSettings(o, scale) +
       toggle('Kurven glätten', 'smooth', o.smooth !== false) +
-      '<p class="hint">Ziehe die türkisen Griffe für die Breite. Mit Alt passt du benachbarte Punkte weich an. Die Presets ändern den ganzen Fluss. Weiße Punkte verschieben den Fluss, blaue Griffe formen die Kurve. Mit + fügst du Punkte ein.</p>' +
-      (k.length > 2 ? textBtn('simplify-stream', Spline, 'Punkte reduzieren', 'secondary full') : '') +
-      textBtn('remove-knot', Minus, 'Aktiven Punkt entfernen', 'secondary full') +
-      textBtn('straighten', Spline, 'Tangenten zurücksetzen', 'secondary full') +
+      fold('tips','Bedienung','<small>Die türkisen Griffe steuern die Breite. Halte Alt, um benachbarte Punkte einzubeziehen. Blaue Griffe formen die Kurve. Über die Pfeile unten wechselst du den aktiven Anker.</small>') +
       textBtn('delete', Trash2, 'Löschen', 'danger full')
     )
   }
   if ('x' in o && isPlot(o.kind)) return plantingOptions(o.kind,o,scale) +
-    '<p class="hint">Zum Verschieben ziehen. Am diagonalen Griff proportional skalieren.</p>' +
+    fold('tips','Bedienung','<small>Der mittlere Griff skaliert alle Achsen gemeinsam. X, Y und Z ändern eine einzelne Achse. Der grüne Griff dreht die Fläche.</small>') +
     textBtn('delete',Trash2,'Entfernen','danger full')
   if (o.kind === 'station') {
     const owner=map.routes.find(r=>r.kind==='rail' && r.id && r.id===o.attached)
@@ -896,7 +913,7 @@ export function selection(o: Entity, map: Project, active = 0, entrance?: Entran
       range('Aufenthalt','dwell',o.dwell??8,0,120,' s')+
       (stop?textBtn('station-flip',MoveHorizontal,'Bahnsteigseite wechseln','secondary full'):
         textBtn('station-connect',Magnet,'An nächstes Gleis setzen','secondary full'))+
-      '<p class="hint">Ziehe den Bahnhof am Gleis entlang. Bei 0 s fahren die Züge durch.</p>'+
+      fold('tips','Bedienung','<small>Ziehe den Bahnhof am Gleis entlang. Bei 0 s fahren die Züge durch.</small>')+
       dimensions({...o,rotate:(o.angle*180/Math.PI+360)%360},o.kind,scale)+
       (entrance ? entranceOptions(o,entrance,map):'')+
       choice('Nutzung','role',o.role??'service',roles)+
@@ -913,7 +930,7 @@ export function selection(o: Entity, map: Project, active = 0, entrance?: Entran
         range('Breite', 'w', o.w, path || o.kind==='pier' ? 1 : 6, path ? 16 : 56, ' m', undefined, scale) +
         (o.kind === 'road' || o.kind === 'rail' ? networkOptions(o.kind, o) : '') +
         (o.kind === 'road' || o.kind === 'rail'
-          ? sideOptions(o)
+          ? fold('sides','Geh- und Radwege',sideOptions(o))
           : o.kind === 'foot'
             ? stairsOptions(o)
             : '') +
@@ -927,12 +944,14 @@ export function selection(o: Entity, map: Project, active = 0, entrance?: Entran
           scale,
         )
   return (
+    (o.kind==='stop'?toggle('Taxistand','taxi',!!o.taxi)+(o.taxi?'':range('Aufenthalt','dwell',o.dwell??6,4,30,' s')):'')+
     (o.kind === 'road'
       ? `<div class="road-add"><strong>An Straße platzieren</strong><div class="edge-buttons">${[
           ['exit', Spline, 'Ausfahrt'],
           ['konbini', Store, 'Konbini'],
           ['fuel', Fuel, 'Tankstelle'],
           ['parking', SquareParking, 'Parken'],
+          ['bus', BusFront, 'Bushalt'],['taxi',Car,'Taxi'],
         ]
           .map(
             ([key, im, label]) =>
@@ -945,23 +964,24 @@ export function selection(o: Entity, map: Project, active = 0, entrance?: Entran
     (o.kind === 'rail' ? railPanel(map,o) : '') +
     body +
     ('points' in o
-      ? `<p class="hint">Weiße Punkte verschieben · + fügt einen Punkt ein. Ziehe die blauen Griffe, um die Kurve zu formen.</p>` +
-        textBtn('remove-knot', Minus, 'Aktiven Punkt entfernen', 'secondary full') +
-        textBtn('straighten', Spline, 'Tangenten zurücksetzen', 'secondary full')
+      ? ''
       : !('points' in o) &&
           ['house', 'tower', 'shop', 'konbini', 'fuel', 'parking', 'station', 'stop', 'plaza'].includes(
             o.kind,
           )
         ? architecture(o, map)
         : '<p class="hint">Ziehe das Objekt zum Verschieben.</p>') +
+    ('points' in o ? fold('tips','Bedienung','<small>Mit + am Start oder Ende wählst du den Anschluss. Ziehe zwischen zwei Ankern am kleinen Plus, um einen Punkt einzufügen.'+
+        (o.kind==='road'?' Die türkise Raute verschiebt eine Kreuzung. Beim Heranzoomen lassen sich die Zufahrten einzeln formen.':'')+'</small>') : '') +
     textBtn('delete', Trash2, 'Löschen', 'danger full')
   )
 }
-export const projectMenu = () =>
+export const projectMenu = (example=false, testing=false) =>
   [
     textBtn('rename', Pencil, 'Umbenennen'),
-    textBtn('new', MapPlus, 'Leere Karte'),
-    textBtn('open', FolderOpen, 'Projekt öffnen…'),
+    testing ? '' : textBtn('new', MapPlus, 'Leere Karte'),
+    testing ? '' : textBtn('open', FolderOpen, 'Projekt öffnen…'),
+    example ? textBtn('traffic-example', testing ? CornerUpRight : BusFront, testing?'Zurück zum Projekt':'Lindenhafen testen') : '',
     textBtn('save', Save, 'Projekt speichern'),
     textBtn('quests', RouteIcon, 'Questlinien'),
     div,
@@ -999,6 +1019,9 @@ export function help(keys: boolean) {
         ['Plätze / Radierer', 'P / E'],
         ['Drehen / Entfernen', 'R / Entf'],
         ['Linie abschließen', 'Enter'],
+        ['Letzten oder aktiven Anker entfernen', 'Rücktaste'],
+        ['Menü am aktiven Endpunkt', 'Enter'],
+        ['Richtung in 45°-Schritten', 'Shift + Ziehen'],
         ['Nächster Abschnitt', 'Endpunkt anklicken'],
         ['Asset drehen', 'Shift + Scrollen'],
         ['Asset skalieren', 'Strg + Scrollen'],
@@ -1016,7 +1039,8 @@ export function help(keys: boolean) {
         ['Auswählen', 'Objekt anklicken'],
         ['Asset drehen / skalieren', 'Shift / Strg + Scrollen'],
         ['Strecken bauen', 'Klicken, ziehen, Enter'],
-        ['Abschnitt wählen', 'Endpunkt anklicken'],
+        ['Kurve verlängern', 'Start oder Ende anklicken'],
+        ['Anker wählen', 'Pfeile in der Kurvenleiste'],
         ['Abschnitt glätten', 'Strecke wählen → zwei Anker'],
         ['Tunnel durch einen Berg', 'L → Tunnel → A und B setzen'],
         ['Insel anlegen', 'I → Kontur → Enter → Übernehmen'],
@@ -1309,17 +1333,45 @@ export function groupOf(kind: Mode) {
   return (Object.keys(subtools) as Tool[]).find(t => (subtools[t] as readonly string[]).includes(kind)) ?? 'select'
 }
 
+function curveTools(curve:Route, active:number, extending:string, section?:number) {
+  if (extending || section !== undefined) {
+    const status = extending ? (extending === 'first' ? 'Start' : 'Ende') + ' verlängern' :
+      section === -1 ? 'Ersten Anker wählen' : 'Ab Anker ' + (section! + 1) + ' · Ziel wählen'
+    return '<span role="status" class="curve-step">'+icon(extending ? PenTool : Spline, 17)+status+'</span>'+
+      btn(extending ? 'extend-done' : 'section', X, 'Abbrechen · Esc')
+  }
+  const anchors = knots(curve)
+  const count = anchors.length
+  const i = Math.max(0, Math.min(active, count - 1))
+  const first = anchors[0], last = anchors.at(-1)
+  const endpoint = !curve.shape && first && last && Math.hypot(first.x - last.x, first.z - last.z) > .5 &&
+    (i === 0 || i === count - 1) ? (i === 0 ? 'Start' : 'Ende') : ''
+  const index = (i + 1) + ' / ' + count
+  const marker = endpoint ?
+    '<button data-a="curve-endpoint" class="curve-tip" data-tip="Anschluss wählen · Enter" aria-label="'+
+    endpoint+' · Anker '+index+' · Anschluss wählen" aria-keyshortcuts="Enter">'+endpoint+icon(Plus, 15)+'</button>' :
+    '<span class="anchor-number" aria-label="Anker '+index+'">'+index+'</span>'
+  const min = curve.shape && curve.shape !== 'ridge' ? 3 : 2
+  const reduce = curve.shape ? '' : btn(curve.kind === 'river' ? 'simplify-stream' : 'reduce-curve', Waypoints, 'Anker der Kurve reduzieren')
+  const remove = count > min ? btn('remove-knot', Minus, 'Anker '+(i+1)+' entfernen · Rücktaste') :
+    '<button class="ico" disabled aria-label="Mindestens '+min+' Anker erforderlich" title="Mindestens '+min+' Anker erforderlich">'+icon(Minus)+'</button>'
+  return '<div class="anchor-nav" role="group" aria-label="Aktiven Anker wählen">'+
+    btn('curve-prev-node', ChevronLeft, 'Vorheriger Anker')+'<span aria-live="polite">'+marker+'</span>'+
+    btn('curve-next-node', ChevronRight, 'Nächster Anker')+'</div>'+div+
+    btn('section', Spline, 'Abschnitt glätten · Zwei Anker wählen')+
+    btn('straighten', RotateCw, 'Tangenten an Anker '+(i+1)+' zurücksetzen')+(count > 2 ? reduce : '')+div+remove
+}
+
 export function quickTools(tool: Tool, mode: Mode, selected: Entity | null, s: {
-  count: number; line: boolean; extending: string; section?: number; magnet: boolean
+  count: number; line: boolean; extending: string; section?: number; magnet: boolean; active?: number
   shape: IslandShape; closed: boolean; preview: boolean; ref: boolean; person: boolean; running: boolean
 }) {
   const strip=el('#curvebar')
   const curve=selected&&'points' in selected&&selected.kind!=='tunnel'?selected:undefined
-  strip.hidden=!curve
-  strip.innerHTML=curve?
-     (curve.kind==='river'?btn('simplify-stream',Waypoints,'Kontrollpunkte reduzieren'):!curve.shape?btn('reduce-curve',Waypoints,'Kontrollpunkte reduzieren'):'')+
-     btn('section',Spline,'Abschnitt glätten',s.section!==undefined?'on':'')+
-     btn('straighten',RotateCw,'Tangenten zurücksetzen')+btn('remove-knot',Minus,'Anker entfernen'):''
+  const focused = strip.querySelector<HTMLElement>('[data-a]:focus-visible')?.dataset.a
+  strip.hidden = !curve
+  strip.innerHTML = curve ? curveTools(curve, s.active ?? 0, s.extending, s.section) : ''
+  if (focused && curve) strip.querySelector<HTMLElement>('[data-a="'+focused+'"]')?.focus({preventScroll:true})
   const panel = el('#quick')
   const group = selected ? groupOf(editorMode(selected)) : tool
   panel.dataset.group = group
@@ -1379,7 +1431,7 @@ export function quickTools(tool: Tool, mode: Mode, selected: Entity | null, s: {
     divider()
     add('magnet', Magnet, (group==='rail'?'Gleisfang ':'Straßenfang ') + (s.magnet ? 'ausschalten' : 'einschalten'), s.magnet)
   }
-  panel.innerHTML = tools.join('')
+  panel.innerHTML = tools.filter((t, i) => t !== div || i < tools.length - 1 && tools[i+1] !== div).join('')
   positionQuick()
 }
 
@@ -1404,7 +1456,7 @@ function amenities(o:Item){
   return '<strong>Umfeld anlegen</strong><div class="hub-actions">'+
     '<button data-a="amenity-walk" title="Weg mit automatischer Treppe">Zuweg</button>'+
     '<button data-a="amenity-parking">Parkplatz</button>'+
-    (o.kind==='station'?'<button data-a="amenity-bus">Bushalt</button>':'')+'</div>'
+    (['station','konbini','shop'].includes(o.kind)?'<button data-a="amenity-bus">Bushalt</button><button data-a="amenity-taxi">Taxistand</button>':'')+'</div>'
 }
 function stationOptions(m:Project,o:Item) {
   const owner=stationOwner(m,o)
@@ -1459,28 +1511,47 @@ export function transformBar(v:Item|typeof dims) {
     btn('size-more',Plus,'10 Prozentpunkte größer')+btn('size-reset',RotateCw,'Auf 100 % setzen')+'</div>'+
     '<small>'+(station?'Shift + Scrollen wechselt die Seite':'Shift + Scrollen dreht')+' · Strg + Scrollen skaliert</small></div>'
 }
-export function travelMenu(){
-  const modes:[string,IconNode,string][]=[['walk',PersonStanding,'Gehen'],['fly',Plane,'Fliegen'],['car',Car,'Auto'],['bus',BusFront,'Bus'],['train',TrainFront,'Zug'],['bike',Bike,'Fahrrad'],['ship',Ship,'Schiff']]
-  return '<div class="menuhead">Perspektive testen</div><div class="lb-options">'+modes.map(([k,image,t])=>'<button data-a="ride-'+k+'">'+icon(image,19)+t+'</button>').join('')+'</div>'
+function optionGroup(label:string, html:string) {
+  return '<div class="option-group" role="group" aria-label="'+esc(label)+'"><div class="menuhead">'+esc(label)+
+    '</div><div class="lb-options">'+html+'</div></div>'
 }
+
+export function travelMenu(){
+  const entries = (modes:[string,IconNode,string][]) => modes.map(([key,image,label])=>
+    '<button data-a="ride-'+key+'">'+icon(image,19)+'<span>'+label+'</span></button>').join('')
+  return optionGroup('Selbst steuern', entries([
+    ['walk',PersonStanding,'Gehen'],['bike',Bike,'Fahrrad'],['car',Car,'Auto'],
+    ['fly',Plane,'Freiflug'],['train',TrainFront,'Zug'],['ship',Ship,'Schiff'],
+  ]))+optionGroup('Mitfahren', entries([['bus',BusFront,'Bus'],['taxi',Car,'Taxi']]))
+}
+
 export function endpointMenu(route:Route,first:boolean,canClose:boolean,stations?:ReturnType<typeof endpointStations>) {
-  const row=(id:string,image:IconNode,title:string,detail:string,enabled=true)=>
-    '<button data-a="tip-'+id+'" title="'+esc(detail)+'" aria-label="'+esc(title)+'"'+(enabled?'':' disabled')+'>'+icon(image,19)+'<span>'+esc(title)+'</span></button>'
-  const branch=route.kind==='rail'?'Weiche':route.kind==='road'?'Abzweig':'Neuer Pfad'
-  return '<div class="menuhead">'+names[route.kind][0]+' · '+(first?'Startpunkt':'Endpunkt')+
-      '</div><div class="lb-options">'+
-    row('bezier',PenTool,'Bézier','Anker setzen und ziehen')+
-    row('tangent',Spline,'Tangente','Glatter Übergang am Anschluss')+
-    row('straight',MoveRight,'Gerade','Direkt zum nächsten Punkt')+
-    row('branch',GitBranch,branch,'Als eigene Strecke bearbeiten')+
-    (route.kind==='road'||route.kind==='bike'?row('foot',Footprints,'Gehweg','Am Anschluss weiterzeichnen'):'')+
+  const row = (id:string,image:IconNode,title:string,detail:string,enabled=true)=>
+    '<button data-a="tip-'+id+'" title="'+esc(detail)+'" aria-label="'+esc(title)+'" aria-description="'+esc(detail)+'"'+
+    (enabled?'':' disabled')+'>'+icon(image,19)+'<span>'+esc(title)+'</span></button>'
+  const branch = route.kind==='rail'?'Weiche':route.kind==='road'?'Abzweig':route.kind==='river'?'Flussarm':'Neuer Pfad'
+  const draw = optionGroup(names[editorMode(route)][0]+' · '+(first?'Start':'Ende')+' verlängern',
+    row('bezier',PenTool,'Bézier','Ziel setzen und ziehen')+
+    row('tangent',Spline,'Tangente','Richtung am Anschluss beibehalten')+
+    row('straight',MoveRight,'Gerade','Gerade Verbindung zum nächsten Anker'))
+  const join = optionGroup('Anschließen',
+    row('branch',GitBranch,branch,'Neue, eigenständig bearbeitbare Strecke beginnen')+
+    (route.kind==='road'||route.kind==='bike'?row('foot',Footprints,'Gehweg','Gehweg am Anschluss beginnen'):'')+
     (route.kind==='river'?row('pier',Fence,'Steg','Am Wasser ansetzen'):'')+
-    (route.kind==='rail'||route.kind==='road'?row('tunnel',Cylinder,'Tunnel','Vom Endpunkt aus unter die Oberfläche'):'')+
-    (stations?
-      row('station-halt',TrainFront,'Haltepunkt',stations.halt?'Kleinen Bahnsteig am Gleisende anlegen':'Kein freier, gerader Abschnitt an Land',!!stations.halt)+
-      row('station-full',TrainFront,'Bahnhof',stations.station?'Bahnhof am Gleisende anlegen':'Kein Platz für einen Bahnhof an Land',!!stations.station)+
-      row('station-multi',TrainTrack,'Mehrgleisig',stations.multi?'Bahnhof mit Ausweichgleis anlegen':'Zwei freie Weichen und ein gerader Bahnsteigabschnitt erforderlich',!!stations.multi)+
-      (stations.existing?row('station-existing',GitBranch,'Bahnhof anbinden',stations.existing.label||'Vorhandenen Bahnhof anbinden'):''):'')+
-    (route.kind==='road'?row('parking',SquareParking,'Parkplatz','Parkplatz an der Straße platzieren')+row('stop',BusFront,'Haltestelle','Bus an der Straße halten lassen')+row('house',House,'Haus','Gebäude zum Straßenrand ausrichten'):'')+
-    (canClose?row('close',CornerUpRight,'Schließen','Beide Endpunkte verbinden'):'')+'</div>'
+    (route.kind==='rail'||route.kind==='road'?row('tunnel',Cylinder,'Tunnel','Am Anschluss das erste Portal setzen'):''))
+  const loop = canClose ? '<div class="loop-row">'+row('close',CornerUpRight,'Kurve schließen','Beide Endpunkte verbinden')+'</div>' : ''
+  if (stations) {
+    const choices = row('station-halt',TramFront,'Haltepunkt',stations.halt?'Kurzen Bahnsteig am Gleisende anlegen':'Kein freier Abschnitt für einen Bahnsteig',!!stations.halt)+
+      row('station-full',TrainFront,'Bahnhof',stations.station?'Bahnhof am Gleisende anlegen':'Kein Platz für das Bahnhofsgebäude',!!stations.station)+
+      row('station-multi',TrainTrack,'Mehrgleisig',stations.multi?'Bahnhof mit Ausweichgleis anlegen':'Freier Platz für Bahnsteig und Weichen erforderlich',!!stations.multi)+
+      (stations.existing?row('station-existing',GitBranch,'Bahnhof anbinden',stations.existing.label||'Vorhandenen Bahnhof anbinden'):'')
+    const reason = !stations.halt && !stations.station && !stations.multi ? 'Hier fehlt freier Platz am Gleis. Verlängere die Strecke an Land.' :
+      !stations.station ? 'Für einen Bahnhof ist mehr Platz am Gleis nötig.' :
+      !stations.multi ? 'Für das Ausweichgleis brauchen beide Weichen Platz.' : ''
+    return draw + join + optionGroup('Bahnhöfe',choices) + (reason?'<small class="endpoint-reason">'+reason+'</small>':'') + loop
+  }
+  return draw + join + (route.kind==='road'?optionGroup('Am Straßenrand platzieren',
+    row('parking',SquareParking,'Parkplatz','Parkplatz an der Straße platzieren')+
+    row('stop',BusFront,'Haltestelle','Bus an der Straße halten lassen')+
+    row('house',House,'Haus','Gebäude zum Straßenrand ausrichten')):'') + loop
 }

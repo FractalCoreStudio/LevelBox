@@ -382,7 +382,7 @@ export function conflicts(o: Item, r: Route, m?: Project) {
   }
   return false
 }
-function clear(m: Project, o: Item) {
+export function clear(m: Project, o: Item) {
   const elevated = !!o.attached && (o.offset ?? 0) > 1
   if (!onMap(m,o.x,o.z) || (!elevated && height(m, o.x, o.z) < 1)) return false
   for (const a of [-1, 1])

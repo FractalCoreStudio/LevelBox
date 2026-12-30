@@ -1,4 +1,5 @@
 import { layGrade, approachGrades } from './grading'
+import { pathLip, outward } from './connections'
 import { portalY } from './tunnels'
 import {
   type Route,
@@ -176,9 +177,12 @@ export function analyzeNetwork(tracks: Map<Route, Track>, scale: number) {
             ]
             const lift = (r: Route, d: number) =>
               lerp(r.startHeight ?? 0, r.endHeight ?? 0, d / (tracks.get(r)!.at(-1)!.length || 1))
+            // A generated approach ends at grade, even if the preliminary
+            // terrain filter classified the final few metres as a span.
+            const landing=links.find(l=>l.route.approach&&tracks.get(l.route)!.at(-1)!.length-l.at<.02)
             const raised = Math.abs(lift(route, links[0].at) - lift(other.route, links[1].at)) > 1.8
             if (
-              Math.abs(ha - hb) * scale > 1.8 &&
+              !landing && Math.abs(ha - hb) * scale > 1.8 &&
               (raised || isBridge(route, atDistance(t, links[0].at)) ||
                 isBridge(other.route, atDistance(tracks.get(other.route)!, links[1].at)))
             ) {
@@ -246,6 +250,18 @@ export function analyzeNetwork(tracks: Map<Route, Track>, scale: number) {
       const outer = node.radius - 3.5
       node.radius = Math.max(node.radius, Math.min(node.radius * 2.35, outer / Math.tan(half) + 3.5))
     }
+    if(rail&&rail<node.links.length){
+      // At skew crossings the overlap extends beyond both centreline widths.
+      // Level the full overlap, including sidewalks and the outermost track.
+      const limit=node.radius*3
+      for(const a of node.links)for(const b of node.links){
+        if(a.route.kind===b.route.kind)continue
+        const theta=atDistance(tracks.get(a.route)!,a.at).angle-atDistance(tracks.get(b.route)!,b.at).angle
+        const half=(r:Route)=>Math.max(edgeWidth(r,-1),edgeWidth(r,1))+.7
+        const run=(half(b.route)+Math.abs(Math.cos(theta))*half(a.route))/Math.max(.15,Math.abs(Math.sin(theta)))
+        node.radius=Math.max(node.radius,Math.min(run+2,limit))
+      }
+    }
     node.kind =
       rail && rail < node.links.length
         ? 'crossing'
@@ -260,19 +276,45 @@ export function analyzeNetwork(tracks: Map<Route, Track>, scale: number) {
               : 'fork'
   }
   approachGrades(tracks, nodes)
-  for(const [pier,t] of tracks)if(pier.kind==='pier'&&!pier.harbor){
-    for(const end of [t[0],t.at(-1)!]){
-      let best=2, y=end.y
-      for(const [road,line] of tracks)if(road.kind==='road')for(const q of line){
-        if (isBridge(road, q) || Math.abs(q.y - end.y) > 1.8) continue
-        for(const side of [-1,1]){
-          const d=dist(shift(q,side*(edgeWidth(road,side)+.62)),end)
-          if(d<best){best=d;y=q.y+.19}
+  // Pin both ends of a connector after the shared junction heights are known.
+  // Leave the actual intersection flat and taper back to the surveyed grade.
+  for(const [bore,line] of tracks){
+    if(bore.kind!=='tunnel'||line.length<2)continue
+    for(const portal of [line[0],line.at(-1)!]){
+      for(const [road,t] of tracks){
+        if(road.kind!==(bore.interior??'road')||t.length<2)continue
+        for(const tip of [t[0],t.at(-1)!]){
+          if(dist(tip,portal)>.03)continue
+          const length=t.at(-1)!.length
+          const stop=nodes.flatMap(j=>j.links.filter(l=>l.route===road).map(l=>({j,d:Math.abs(l.at-tip.length)}))).sort((a,b)=>a.d-b.d)[0]
+          const room=stop?Math.max(stop.d*.55,stop.d-stop.j.radius):length*.5
+          const run=Math.min(room,Math.max(14,Math.abs(portal.y-tip.y)*12))
+          if(run<.001)continue
+          const correction=portal.y-tip.y
+          for(const p of t){
+            const d=Math.abs(p.length-tip.length),f=clamp(d/run)
+            if(road.approach&&stop&&d<=stop.d){
+              const u=clamp(d/room)
+              p.y=lerp(portal.y,stop.j.y,u*u*(3-2*u))
+              p.bridge=p.ground<0||p.y-p.ground>5
+            }else p.y+=correction*(1-f*f*(3-2*f))
+          }
+          if(road.approach)tip.angle=portal.angle+(Math.cos(tip.angle-portal.angle)<0?Math.PI:0)
         }
       }
-      if(best===2)continue
-      const run=Math.min(.48*t.at(-1)!.length,Math.max(7,Math.abs(y-t[Math.floor(t.length/2)].y)*5))
+    }
+  }
+  for(const [pier,t] of tracks)if(pier.kind==='pier'&&!pier.harbor){
+    for(const end of [t[0],t.at(-1)!]){
+      const near = end===t[0]? t[1] : t.at(-2)
+      if (!near) continue
+      const lip = pathLip(tracks, end, near, 2)
+      if (!lip || lip.gap > 2) continue
+      const {x,z,y}=lip
+      Object.assign(end,{x,z,angle:outward(lip)+(end===t[0]?0:Math.PI)})
+      const run=Math.min(t.at(-1)!.length,Math.max(9,Math.abs(y-t[Math.floor(t.length/2)].y)*6))
       for(const p of t){
+        if(!run)continue
         const f=Math.min(1,Math.abs(p.length-end.length)/run)
         p.y=lerp(y,p.y,f*f*(3-2*f))
       }

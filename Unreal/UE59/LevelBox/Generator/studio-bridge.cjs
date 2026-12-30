@@ -3,8 +3,12 @@ const http=require('node:http'), fs=require('node:fs'),path=require('node:path')
 const {randomUUID}=require('node:crypto')
 const dir=process.argv[2],token=randomUUID(),limit=32_000_000
 const data=fs.readFileSync(path.join(dir,'source.json')).toString('base64')
+// The example can be opened in the studio even when the host has no file picker.
+const samplePath=path.join(__dirname,'..','Examples','Lindenhafen.levelbox.json')
+let sample=''
+try{if(fs.statSync(samplePath).size<limit)sample='window.__lbTrafficSample="'+fs.readFileSync(samplePath).toString('base64')+'";'}catch{}
 const page=fs.readFileSync(path.join(__dirname,'LevelBoxStudio.html'),'utf8')
-  .replace('<head>', '<head><script>window.__lbProject="'+data+'"</script>')
+  .replace('<head>', '<head><script>'+sample+'window.__lbProject="'+data+'"</script>')
 let host,last=Date.now(),rev=0
 function write(name,bytes) {
   const dst=path.join(dir,name)

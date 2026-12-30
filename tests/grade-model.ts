@@ -35,5 +35,7 @@ for (const land of ['coast', 'valley', 'mountains'] as const) {
   }
   assert(spike < 0.04, 'abrupt change of grade')
   const lots = [...access.doors].filter(([o]) => o.source)
+  assert(lots.length>=40,'Preserve an inhabited town on each terrain')
+  for(const [o,e] of lots)assert(e.link,land+' has no walking access at '+o.id)
   console.log(land, { samples, spike, connected: lots.filter(([, d]) => d.link).length, of: lots.length })
 }

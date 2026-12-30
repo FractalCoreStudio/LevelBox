@@ -1,7 +1,7 @@
 {
   "FileVersion": 3,
-  "Version": 12,
-  "VersionName": "0.12.0-preview",
+  "Version": 13,
+  "VersionName": "0.12.0-preview.2",
   "FriendlyName": "Level Box Studio",
   "Description": "Dockable Level Box authoring studio for Unreal Editor. Requires the matching project kit and Node.js for Unreal previews.",
   "Category": "Level Editors",

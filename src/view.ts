@@ -1,5 +1,6 @@
 import {crossingGrips,type CrossingGrip,type CrossingEdit} from './intersections'
 import {Drive} from './rides'
+import {Mobility} from './mobility'
 import { previewLine,coast as closedPath,ring } from './curves'
 import type { Knot } from './model'
 import {Glow} from './fixtures'
@@ -9,7 +10,8 @@ import { boreFloor } from './tunnels'
 import { pickRiver, bankNormal } from './rivers'
 import { Crowd } from './crowd'
 import { RailSignals, services, stationName, type Train } from './railway'
-import { railcar } from './geometry'
+import { railcar, stationFloor } from './geometry'
+import {taxi as streetCar} from './fleet'
 import { Driver } from './flow'
 import { styleWorld, type Look } from './display'
 import { roadProfile, type Junction } from './network'
@@ -58,6 +60,7 @@ export class View {
   focus = new T.Vector3()
   plan = false
   running = false
+  mobility?:Mobility
   trains: {train:Train; cars:T.Mesh[]}[]=[]
   trainIndex=0
   followTrain=false
@@ -215,11 +218,12 @@ export class View {
       this.world.root.children.filter((o) => o.visible && ['road','harbor', 'paths', 'rail'].includes(o.name)),
       false,
     )
-    return Math.max(height(this.world.graded, x, z), hits[0]?.point.y ?? -100)
+    const floor=stationFloor(this.world.stations,{x,z},from-1700/this.project.settings.size)
+    return floor??Math.max(height(this.world.graded, x, z), hits[0]?.point.y ?? -100)
   }
   walk(p?: Point, alt?: number) {
     this.walking = !!p
-    if(!p)this.drive.mode='walk'
+    if(!p){this.drive.leave();if(this.mobility)this.mobility.riding=undefined}
     this.held.clear()
     if (p) {
       this.aim = this.plan ? 0 : this.azimuth
@@ -247,11 +251,11 @@ export class View {
     if (!forward && !side) return
     const a = this.aim,
       unit = 1000 / this.project.settings.size,
-      step = (dt * unit * (held('shift') ? 7 : 2.6)) / Math.hypot(forward, side)
+      step = (dt * unit * (held('shift') ? 12 : 4.8)) / Math.hypot(forward, side)
     const p = this.eye.position,
       x = clamp(p.x + step * (side * Math.cos(a) - forward * Math.sin(a)), boundsOf(this.project).min+1,boundsOf(this.project).max-1),
       z = clamp(p.z - step * (side * Math.sin(a) + forward * Math.cos(a)), boundsOf(this.project).north+1,boundsOf(this.project).south-1)
-    const deck = boreFloor(this.world.tracks, x, z, p.y - 1.7 * unit, height(this.project, x, z))
+    const deck = stationFloor(this.world.stations,{x,z},p.y-1.7*unit) ?? boreFloor(this.world.tracks, x, z, p.y - 1.7 * unit, height(this.project, x, z))
     if (
       deck === undefined &&
       this.project.objects.some(
@@ -327,6 +331,7 @@ export class View {
     this.simReady=false
     this.animated=[]
     this.trains=[]
+    if(this.mobility){this.scene.remove(this.mobility.root);free(this.mobility.root);this.mobility=undefined}
     free(this.cars)
     free(this.rollingStock)
     this.crossings=this.world.junctions.filter(j=>j.kind==='crossing')
@@ -335,6 +340,7 @@ export class View {
   }
   visibility() {
     for (const obj of this.world.root.children) obj.visible = !this.hidden.has(obj.name as Layer)
+    this.mobility?.visible()
     this.cars.visible = !this.hidden.has('road')
     this.rollingStock.visible = !this.hidden.has('rail')
     this.trainHUD()
@@ -670,6 +676,8 @@ export class View {
       })
       if (loop) ctx.closePath()
     }
+    // The line and its controls must agree on height, including stairs and raised bike paths.
+    let guideTrack:readonly (Point & {y:number})[]=[]
     if (object && 'points' in object) {
       if (object.kind === 'river') {
         // Draw both proposed banks while editing, even before the mesh refresh on release.
@@ -699,7 +707,8 @@ export class View {
         line(object.points,object.shape!=='ridge')
         if(object.shape!=='ridge'){ctx.fillStyle=object.shape==='clearing'?'#ffbf6a40':'#baff5935';ctx.fill()}
       } else if (object.kind === 'foot' || object.kind === 'bike') {
-        pathProfile(this.project, object).profile.forEach((v, i) => {
+        guideTrack=pathProfile(this.project, object).profile
+        guideTrack.forEach((v, i) => {
           const [x, y] = project(v, v.y + 0.1)
           if (!i) ctx.moveTo(x, y)
           else ctx.lineTo(x, y)
@@ -710,6 +719,7 @@ export class View {
             ? roadProfile(this.project, object)
             : this.world.tracks.get(object)
         if (track && track.length && dist(track[0], object.points[0]) < 0.001) {
+          guideTrack=track
           track.forEach((v, i) => {
             const [x, y] = project(v, v.y + 0.2)
             if (!i) ctx.moveTo(x, y)
@@ -841,7 +851,7 @@ export class View {
       const e = this.world.access.doors.get(object)
       if (e) {
         const color = e.link ? '#7bfff0' : '#ffb06e'
-        const coords = [e.door, e.step, ...(e.link ? [e.link] : [])].map((p) => project(p, p.y + 0.14))
+        const coords = [e.door, e.step, ...(e.approach??[]), ...(e.link ? [e.link] : [])].map((p) => project(p, p.y + 0.14))
         ctx.beginPath()
         coords.forEach(([x, y], i) => {
           if (i) ctx.lineTo(x, y)
@@ -870,7 +880,7 @@ export class View {
       object.points.length >= 2
     ) {
       const k = knots(object),
-        t = object.kind === 'river'||object.kind==='foot'||object.kind==='bike' ? [] : roadProfile(this.project, object)
+        t = guideTrack
       const pixel = (p: Point) => {
         if (!t.length) return project(p,object.kind==='river'?.25:undefined)
         let closest = t[0]
@@ -995,11 +1005,27 @@ export class View {
       }
       k.forEach((v, i) => dot(v, i, 'anchor'))
       // Keep the extension target separate from the draggable knot and its handles.
-      if (!object.shape&&dist(k[0],k.at(-1)!)>.5) for(const i of [0,k.length-1]){
+      if (!object.shape&&dist(k[0],k.at(-1)!)>.5){
+        const top=this.canvas.getBoundingClientRect().top
+        const dock=document.querySelector<HTMLElement>('#inspector')?.getBoundingClientRect()
+        const right=width>=860 && dock?.width ? dock.left : width
+        for(const i of [0,k.length-1]){
         const [ax,ay]=pixel(k[i]), [bx,by]=pixel(k[i===0?1:i-1])
-        const theta=Math.atan2(ay-by,ax-bx)
-        const x=ax+27*Math.cos(theta),y=ay+27*Math.sin(theta)
-        this.endTips.push({x,y:y+this.canvas.getBoundingClientRect().top,i})
+        if(ax<0||ax>width||ay<0||ay>h)continue
+        const direction=Math.atan2(ay-by,ax-bx)
+        // Try the outward direction first. At the edges turn the + away from the
+        // inspector or nearby controls, never covering another draggable knot.
+        let theta=direction, x=0, y=0, score=-Infinity
+        for(const turn of [0,1,-1,2,-2,3,-3,4]){
+          const a=direction+turn*PI/4, u=ax+29*Math.cos(a), v=ay+29*Math.sin(a)
+          const clear=u>=15 && u<=right-15 && v>=15 && v<h-15 && !(u<128&&v<535)
+          const clash=this.grips.some(g=>Math.hypot(u-g.x,v+top-g.y)<23)||this.endTips.some(g=>Math.hypot(u-g.x,v+top-g.y)<27)
+          const priority=(clear?20:0)-(clash?40:0)-Math.abs(turn)
+          if(priority>score){theta=a;x=u;y=v;score=priority}
+          if(priority===20)break
+        }
+        if(score<0)continue
+        this.endTips.push({x,y:y+top,i})
         ctx.save()
         ctx.beginPath()
         ctx.moveTo(ax+7*Math.cos(theta),ay+7*Math.sin(theta))
@@ -1020,6 +1046,7 @@ export class View {
         ctx.lineTo(x,y+4.5)
         ctx.stroke()
         ctx.restore()
+        }
       }
     }
     const road=object?.kind==='road'?object:undefined
@@ -1095,6 +1122,8 @@ export class View {
   traffic(on: boolean) {
     this.running = on
     if (on && !this.simReady) {
+      this.mobility=new Mobility(this)
+      this.scene.add(this.mobility.root)
       this.simReady=true
       this.crossings=this.world.junctions.filter(j=>j.kind==='crossing')
       this.signals=new RailSignals(this.world.junctions,this.project.settings.size/1000)
@@ -1107,6 +1136,7 @@ export class View {
       if(this.trainIndex>=this.trains.length)this.trainIndex=0
       if(!this.trains.length)this.followTrain=false
       this.moveTrains(0)
+      const cars=[0xd24d38,0xfefefa,0x697586,0x41b8e3].map(color=>streetCar(color))
       for (const [r, track] of this.world.tracks) {
         if (r.kind !== 'road' || track.length < 2) continue
         const length = track.at(-1)!.length
@@ -1116,20 +1146,9 @@ export class View {
           i++
         ) {
           const car = new T.Group()
-          const body = new T.Mesh(
-            new T.BoxGeometry(7.5, 2.5, 3.8),
-            new T.MeshLambertMaterial({
-              color: [0xff6027, 0xfefefa, 0xfbd33c, 0x41b8e3][this.animated.length % 4],
-            }),
-          )
-          const roof = new T.Mesh(
-            new T.BoxGeometry(4, 1.5, 3.4),
-            new T.MeshLambertMaterial({ color: 0x364656 }),
-          )
-          roof.position.y = 1.6
-          car.add(body, roof)
+          car.add(cars[this.animated.length%4].clone())
           this.cars.add(car)
-          car.scale.setScalar(Math.min(0.64, r.w / ((r.lanes ?? 2) * 4.5)))
+          car.scale.setScalar(Math.min(1000/this.project.settings.size,r.w/((r.lanes??2)*2.1)))
           this.animated.push({
             car,
             driver: new Driver(r, this.world.tracks, this.world.junctions, this.animated.length + 1, i),
@@ -1156,18 +1175,29 @@ export class View {
         }
         const blocked=this.crossings.filter(j=>this.trains.some(({train})=>
           train.approach(j)<train.half+j.radius+train.speed*1500/this.project.settings.size))
+        this.mobility?.tick(dt,blocked)
         for (const { car, driver } of this.animated) {
-          const wait=!driver.turn && blocked.some(j=>j.links.some(l=>{
+          const lead=driver.lane()
+          const queued=this.mobility?.services.some(({model})=>{
+            const dx=model.position.x-lead.x,dz=model.position.z-lead.z
+            const gap=dx*Math.cos(lead.angle)+dz*Math.sin(lead.angle)
+            return gap>0&&gap<9*car.scale.x&&Math.abs(lead.y-model.position.y)<1.5&&
+              Math.abs(dx*Math.sin(lead.angle)-dz*Math.cos(lead.angle))<2.1*car.scale.x
+          })
+          const wait=!driver.turn && (queued||blocked.some(j=>j.links.some(l=>{
             const gap=(l.at-driver.at)*driver.dir
-            return l.route===driver.route && gap>=j.radius && gap<j.radius+5
-          }))
+            return l.route===driver.route && gap>=j.radius && gap<j.radius+6
+          })))
           const p = wait ? driver.lane() : driver.tick((dt * 1000) / this.project.settings.size)
-          car.position.set(p.x, p.y + 1.4 * car.scale.x, p.z)
+          car.position.set(p.x,p.y+.04,p.z)
           car.rotation.y = -p.angle
         }
       }
       if (this.cycle) this.light((this.hour + dt * 0.4) % 24)
-      if(this.walking)this.stride(dt)
+      if(this.walking){
+        if(!this.mobility?.riding)this.stride(dt)
+        this.mobility?.passenger(dt)
+      }
       else if(this.held.size){
         const speed=(this.held.has('shift')?880:385)*dt
         const across=Number(this.held.has('a'))-Number(this.held.has('d'))

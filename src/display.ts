@@ -207,6 +207,8 @@ export function styleWorld(
        float distLine=abs(fract(ht+.5)-.5);
        float edge=(1.-smoothstep(.0,max(.013,fwidth(ht)*1.12),distLine))*smoothstep(.00001,.001,fwidth(ht));
        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.69,.49,.3),smoothstep(20.,195.,lb_coord.y));
+       float beach=(1.-smoothstep(2.6,5.6,lb_coord.y))*smoothstep(-.4,.15,lb_coord.y)*smoothstep(.76,.97,abs(normalize(cross(dFdx(lb_coord),dFdy(lb_coord))).y));
+       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.92,.74,.43),beach);
        diffuseColor.rgb*=1.-edge*.56;`
       if (look === 'land' && terrain)
         body = `

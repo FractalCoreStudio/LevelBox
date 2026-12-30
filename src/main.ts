@@ -1,12 +1,13 @@
-import {travelNames,type Vehicle} from './rides'
+import {landModes,travelNames,type Vehicle} from './rides'
 import {generateTile,paintLots} from './tiles'
 import {type Plot,type TileSettings,plotsOf,STEP} from './model'
 import {harbor,createHarbor} from './harbor'
-import {amenity,connections,endpointStations,overlaps,stationFit,stationGround,syncHubs,type Amenity} from './hubs'
+import {alignPlatforms,amenity,connections,endpointStations,overlaps,stationFit,stationGround,syncHubs,type Amenity} from './hubs'
 import { railSide, platforms } from './railway'
 import { atDistance } from './network'
 import {makeShape,applyLandscape,refreshRegions,enclosed,prepareBlock,inside,zoneLabels} from './landscape'
-import {generateTrails,trailBenches,syncTrails} from './trails'
+import {fraction} from './planning'
+import {generateTrails,trailBenches,syncTrails,routeCycle} from './trails'
 import {type TrailPlan,type LandKind} from './model'
 import { coast, pull, smoothSection, splitCoast, simplifyOutline } from './curves'
 import {beginCrossing,moveCrossing,type CrossingGrip} from './intersections'
@@ -17,6 +18,7 @@ import { sizeLimits,resized, degrees, radians } from './transform'
 import {lampAngle} from './fixtures'
 import { boundsOf } from './model'
 import './style.css'
+import './driving.css'
 import { previewIsland, boundary, defaults, type IslandShape, type IslandPreview } from './island'
 import { boreMinimum,tunnelIssue,boreRailSpan } from './tunnels'
 import { dwelling, destination, person, reconcilePeople } from './people'
@@ -80,7 +82,10 @@ import { readProject, exportFile } from './files'
 import * as ui from './ui'
 import { el, act, groups, names, subtools, dims, type Mode, type Tool } from './ui'
 
-const KEY = 'levelbox.project.v1'
+const demo=(window as {__lbDemo?:string}).__lbDemo
+const trafficExample=(window as {__lbTrafficSample?:string}).__lbTrafficSample
+let originalProject:{map:Project;undo:Project[];redo:Project[];snapshot:string}|undefined
+const KEY = demo?'levelbox.mobility-demo.v1':'levelbox.project.v1'
 const canvas = el<HTMLCanvasElement>('#scene')
 const inspector = el('#inspector'),
   box = el<HTMLDialogElement>('dialog')
@@ -103,11 +108,12 @@ function restore() {
     return readProject(original)
   }
   try {
-    const saved = localStorage.getItem(KEY) ?? localStorage.getItem('mapform.project.v1')
+    const saved = localStorage.getItem(KEY) ?? (demo||localStorage.getItem('mapform.project.v1'))
     if (saved) return readProject(saved)
   } catch {
     notify('Lokales Projekt nicht verfügbar.')
   }
+  if(demo)return readProject(demo)
   return generate(initial)
 }
 let map = restore()
@@ -242,7 +248,7 @@ function updatePanel() {
   }
   view.survey.showIslands = tool === 'island' && !points.length
   ui.quickTools(tool, mode, selected, {
-    count: points.length, line: isLine(), extending, section: view.section, magnet, running:view.running,
+    active: view.active, count: points.length, line: isLine(), extending, section: view.section, magnet, running:view.running,
     shape, closed, preview: !!preview, ref: crowd.mode === 'reference', person: !!currentPerson()
   })
   updateButtons()
@@ -264,10 +270,10 @@ function updatePanel() {
   const modes=category?subtools[category as Tool] as readonly string[]:[]
   view.highlight=new Set(modes)
   view.crossingMode=tool==='road'&&mode==='road'&&!drawing&&!points.length
-  const showGuide=category && !selected && modes.length && !['island','erase'].includes(category)
-  const prefix=selected&&'points' in selected&&selected.kind!=='tunnel'&&!selected.shape?ui.editLine(selected,scale(),extending,magnet,view.section):
-    showGuide?'<div class="lb-discover"><button class="action secondary full" data-a="drawing">'+(drawing?'Bearbeiten aktivieren':'Nur zeichnen')+'</button><small>'+(drawing?'Zeichnen aktiv.':'Leuchtende Punkte anklicken zum Bearbeiten. Strg hält die Zeichenfunktion aktiv.')+'</small></div>' +
-    (['road','rail'].includes(tool)?ui.snapOptions(magnet,tool==='rail'):''):''
+  const showGuide=category && !selected && !points.length && modes.length && !['island','erase','pan','select','people'].includes(category)
+  const prefix=selected&&'points' in selected&&selected.kind!=='tunnel'&&!selected.shape?ui.editLine(selected,scale(),extending,magnet,view.section,extensionShape):
+    showGuide?'<div class="lb-discover"><button class="action secondary" data-a="drawing" aria-pressed="'+drawing+'">'+(drawing?'Nur zeichnen ✓':'Nur zeichnen')+'</button>'+
+    (['road','rail'].includes(tool)&&isLine()?ui.snapOptions(magnet,tool==='rail'):'')+'</div>':''
   const content =
     tool === 'island'
       ? ui.islandPanel(island, shape, points.length, preview, map, scale(), closed, editingIsland, view.section)
@@ -289,13 +295,22 @@ function updatePanel() {
             : ui.toolOptions(tool, mode, !!points.length, scale(), map, view.survey.xray,points.length)
   const transform = selected && 'x' in selected ? ui.transformBar(selected) : ''
   ui.panel(title, im, prefix+transform+content, view.hidden, folded, expanded, !!selected || !gen)
+  const finish=inspector.querySelector<HTMLElement>('[data-a="finish"]')
+  if(finish){
+    const row=document.createElement('div')
+    row.className='finish-line'
+    row.append(finish)
+    const cancel=inspector.querySelector<HTMLElement>('[data-a="cancel"]')
+    if(cancel){cancel.title='Abbrechen';cancel.setAttribute('aria-label','Abbrechen');row.append(cancel)}
+    inspector.querySelector('.content')!.prepend(row)
+  }
   for (const e of inspector.querySelectorAll<HTMLDetailsElement>('details'))
     e.open = unfolded.has(e.dataset.fold)
   if (expanded) inspector.scrollTop = inspector.scrollHeight
   else inspector.scrollTop = scroll
 }
 function updateButtons() {
-  ui.header(map.name, !!undo.length || !!points.length, !!redo.length && !points.length)
+  ui.header(originalProject?'Test · '+map.name:map.name, !!undo.length || !!points.length, !!redo.length && !points.length)
   document
     .querySelectorAll('#tools button')
     .forEach((b) => b.classList.toggle('chosen', (b as HTMLElement).dataset.a === 'tool-' + (selected ? ui.groupOf(ui.editorMode(selected)) : tool)))
@@ -310,7 +325,7 @@ async function flushDraft(){
   try{
     const reply=await fetch(location.pathname+'/draft',{method:'POST',headers:{'Content-Type':'application/json'},body})
     if(!reply.ok)throw Error()
-    el('#saved').dataset.tip='Entwurf im Projektordner gesichert'
+    if(!originalProject)el('#saved').dataset.tip='Entwurf im Projektordner gesichert'
   }catch{
     el('#saved').dataset.tip='Sicherung fehlgeschlagen'
     notify('Entwurf konnte nicht gesichert werden. Bitte Projekt exportieren.',5500)
@@ -320,6 +335,11 @@ async function flushDraft(){
   }
 }
 function save() {
+  if(originalProject){
+    el('#saved').dataset.tip='Testkarte · Änderungen bei Bedarf als Projekt speichern'
+    updateButtons()
+    return
+  }
   const serialized=JSON.stringify(map)
   if((window as any).__lbProject){
     queuedDraft=serialized
@@ -363,6 +383,7 @@ function commit(adjust = true) {
     composeRivers(map)
     refreshRegions(map,prev)
     if(prev)syncTrails(map,prev)
+    if(!issue)alignPlatforms(map,view.world.junctions)
     if(selected?.kind==='tunnel'&&prev&&!issue){
       const bore=selected,old=prev.routes.find(q=>q.id===bore.id)
       if(old)for(const i of [0,-1]){
@@ -531,7 +552,8 @@ function choose(next: Tool, sub?: Mode) {
       view.visibility()
     }
     if (k === 'station' && tool === 'rail') dims.align = true
-    if(k==='stop'&&tool==='rail')dims.align=true
+    if(['parking','fuel','konbini'].includes(k)&&dims.align)dims.rotate=0
+    if(k==='stop'&&tool==='rail'){dims.align=true;dims.taxi=false;dims.rotate=0}
     if (k === 'riverEdit') unhide('water')
     const size: Partial<Record<Mode, number[]>> = {
       lamp: [1, 1, 7],
@@ -609,15 +631,22 @@ function connectTunnel(tunnel:Route){
   let count=0
   for(const [i,p] of tunnel.points.entries()){
     if(i!==0&&i!==tunnel.points.length-1)continue
-    const candidates=map.routes.filter(r=>r.kind===kind&&!r.yard&&r.base!=='bridge').map(r=>({r,...nearest(p,r)})).sort((a,b)=>a.d-b.d)
-    if(candidates[0]?.d<1)continue
+    const candidates=map.routes.filter(r=>r.kind===kind&&!r.yard&&r.base!=='bridge'&&(!r.approach||r.approach!==tunnel.id)).map(r=>({r,...nearest(p,r)})).sort((a,b)=>a.d-b.d)
+    if(candidates[0]?.d<.01 || map.routes.some(r=>r.approach===tunnel.id&&dist(r.points[0],p)<.05))continue
     const other=tunnel.points.at(i===0?-1:0)!
     const n=candidates.find(v=>v.d<155&&(v.point.x-p.x)*(p.x-other.x)+(v.point.z-p.z)*(p.z-other.z)>-v.d*dist(p,other)*.2)
-    if(!n||height(map,n.point.x,n.point.z)<.7||n.d<4)continue
+    if(!n||height(map,n.point.x,n.point.z)<.7)continue
+    if(n.d<4){ Object.assign(p,n.point);count++;continue }
     const tracks=Math.min(boreRailSpan(tunnel).count,n.r.tracks??1)
     const route:Route={id:'join'+uid(),approach:tunnel.id,kind,w:kind==='road'?Math.min(n.r.w,tunnel.w-2):railWidths[tracks],points:[],...(kind==='rail'?{tracks}:{lanes:2})}
     const f=Math.min(21,n.d*.32)/(dist(p,other)||1)
-    initKnots(route,[{...p,outgoing:{x:(p.x-other.x)*f,z:(p.z-other.z)*f}},n.point],true)
+    // Approach an interior junction across the curb. Continue an open end along its tangent.
+    const host=n.r.points
+    const end=dist(n.point,host[0])<.1?0:dist(n.point,host.at(-1)!)<.1?-1:null
+    const heading=end===null?n.angle+Math.PI/2:n.angle
+    const sign=Math.sign((p.x-n.point.x)*Math.cos(heading)+(p.z-n.point.z)*Math.sin(heading))||1
+    const reach=sign*Math.min(22,n.d*.34)
+    initKnots(route,[{...p,outgoing:{x:(p.x-other.x)*f,z:(p.z-other.z)*f}},{...n.point,incoming:{x:reach*Math.cos(heading),z:reach*Math.sin(heading)}}],true)
     if(!landing(map,route,0)||!landing(map,route,-1))continue
     map.routes.push(route);count++
   }
@@ -823,6 +852,7 @@ function closestTrack(p: Point, kind: string) {
   return { ...near, route, y: bestPoint.y }
 }
 import {pierLanding} from './model'
+import {streetLip} from './connections'
 function captureLine(p:Point,kind:string,skip?:Route){
  view.snapTarget=undefined
  if(kind==='pier'){
@@ -834,12 +864,22 @@ function captureLine(p:Point,kind:string,skip?:Route){
  const limit=clamp(15/view.scale,1.8,25)
  let best=limit
  let target:Point|undefined
- for(const r of nearby)for(const end of [r.points[0],r.points.at(-1)!]){
+ const pedestrian=kind==='foot'||kind==='bike'
+ for(const r of nearby)if(!pedestrian||r.kind!=='road')for(const end of [r.points[0],r.points.at(-1)!]){
    const d=dist(end,p)
    if(d<best){best=d;target=end}
  }
  if(!target)for(const r of nearby){
    const n=nearest(p,r)
+   if(pedestrian&&r.kind==='road'){
+     const t=view.world.tracks.get(r)
+     if(!t||n.d>r.w/2+14+Math.min(limit,5))continue
+     const q=streetLip(r,t,p,points.at(-1))
+     if(!q||q.bridge||!onMap(map,q.x,q.z))continue
+     const gap=Math.min(q.gap,n.d<=q.width?0:Infinity)
+     if(gap<best&&gap<5){best=gap;target=q}
+     continue
+   }
    if(n.d<best){best=n.d;target=n.point}
  }
  if(target)return view.snapTarget={x:target.x,z:target.z}
@@ -936,7 +976,7 @@ function layPath() {
     if(!n||n.d>n.route.w/2+3.5)return false
     const t=view.world.tracks.get(n.route)!
     const q=t.reduce((a,b)=>dist(a,p)<dist(b,p)?a:b)
-    return n.route.base==='bridge'||!!q.bridge||q.y-height(map,p.x,p.z)>2.7
+    return n.route.base==='bridge'||!!q.bridge
   })){notify('Zuweg am Brückenkopf auf festem Boden anschließen.');return}
   if (dims.branch && (mode === 'road' || mode === 'rail')) {
     const first = closestTrack(points[0], mode)
@@ -986,6 +1026,9 @@ function layPath() {
   } else {
     const r: Route = { id: 'r' + uid(), kind: mode as RouteKind, points: path, w: dims.w }
     if(mode==='pier'||mode==='foot'||mode==='bike')initKnots(r,points,dims.smooth)
+    if(mode==='bike'&&dims.cycleRoute&&!routeCycle(map,r,points)){
+      undo.pop();notify('Kein freier Radweg. Versetze einen Anker oder deaktiviere „Hindernisse umfahren“.');return
+    }
     if (mode === 'road' || mode === 'rail') {
       initKnots(r, points, dims.smooth)
       if (r.points.length < 2) {
@@ -1020,6 +1063,7 @@ function layPath() {
       Object.assign(r,{lamps:dims.lamps,signals:dims.signals,lightFrom:dims.lightFrom,lightTo:dims.lightTo})
     }
     if (mode === 'foot') {
+      r.railings=dims.railings
       r.stairs = dims.stairs
       r.grade = dims.grade
       if (dims.stairs === 'manual') r.lift = dims.lift
@@ -1171,7 +1215,7 @@ function stationAction(a:string) {
 }
 function stationFits(o:Item,skip?:Item) {
   if (!skip && !stationGround(map,o)) return false
-  if(map.routes.some(r=>conflicts(o,r,map)))return false
+  if(map.routes.some(r=>(o===skip || r.id!==o.attached)&&conflicts(o,r,map)))return false
   return !map.objects.some(q=>q!==skip && isBuilding(q) && overlaps(o,q,.4))
 }
 function placement(p: Point): Item {
@@ -1195,9 +1239,15 @@ function rawPlacement(p: Point): Item {
   }
   const transit = mode === 'stop'
   if (dims.align && transit) {
-    const target = closestTrack(p, 'any')
+    const target = dock?.kind==='road'?{...nearest(p,dock),route:dock,y:atDistance(view.world.tracks.get(dock)!,fraction(dock,p)*view.world.tracks.get(dock)!.at(-1)!.length).y}:closestTrack(p,dims.taxi?'road':'any')
     if (target && target.d < target.route.w / 2 + d / 2 + 14) {
-      const pos = roadside(map, p, d, angle, target.route.kind as 'road' | 'rail')
+      if(target.route.kind==='rail'){
+        const width=Math.max(w,18),depth=Math.max(d,6)
+        const site=stationSite(p,width,depth,target.route)
+        return {kind:'station',label:'Haltepunkt',d:depth,h:Math.max(h,4),style:0,
+          ...(site??{x:p.x,z:p.z,angle,w:width})}
+      }
+      const pos = roadside({...map,routes:[target.route]}, p, d, angle, 'road')
       return {
         kind: mode as ObjectKind,
         ...pos,
@@ -1205,7 +1255,7 @@ function rawPlacement(p: Point): Item {
         d,
         h,
         style: 0,
-        attached: target.route.id,
+        attached: target.route.id,taxi:dims.taxi||undefined,
         offset: target.y - height(map, pos.x, pos.z) - 0.65,
       }
     }
@@ -1244,6 +1294,10 @@ function place(p: Point, prepared?: Item) {
     if(!stationFits(o)){notify('Bahnsteig blockiert. Wähle einen freien, geraden Abschnitt.');return}
     o=newStation(o)
   }
+  if(o.kind==='stop'){
+    if(dims.taxi)o.taxi=true
+    if(dims.align&&!o.attached){notify('Wähle einen freien Abschnitt direkt an der Straße oder am Gleis.');return}
+  }
   if (o.kind === 'tree' && !treeSite(map, o, o.w)) {
     notify('Zu steil oder zu nah an Wasser oder Kartenrand.')
     return
@@ -1256,7 +1310,17 @@ function place(p: Point, prepared?: Item) {
       const n = closestTrack(o, 'road')
       if (n && Math.abs(roadDistance(n.route, o) - o.d / 2 - 1.5) < 0.2) o.attached = n.route.id
     }
-    if (map.routes.some((r) => conflicts(o, r, map))) {
+    if(o.kind==='parking'&&dims.align&&!o.attached){
+      notify('Für eine Einfahrt näher an der Straße platzieren oder „An Straße ausrichten“ ausschalten.');return
+    }
+    if(o.attached&&(o.kind==='parking'||o.kind==='stop')){
+      const road=map.routes.find(r=>r.kind==='road'&&r.id===o.attached)
+      const lip=road&&streetLip(road,view.world.tracks.get(road)!,o)
+      if(!lip||lip.bridge||Math.abs(lip.gap-o.d/2)>1.9||lip.side*Math.cos(o.angle-lip.angle)>-.75){
+        notify('Kein ebener Anschluss. Wähle eine gerade Straßenseite oder setze die Drehung zurück.');return
+      }
+    }
+    if (map.routes.some((r) => !(o.kind==='station'&&r.id===o.attached) && conflicts(o, r, map))) {
       notify('Hier verläuft eine Strecke. Wähle eine freie Fläche daneben.')
       return
     }
@@ -1277,6 +1341,7 @@ function place(p: Point, prepared?: Item) {
     if(dims.autoAccess && !amenity(map,o,'walk') && o.kind==='station') missing.push('Zuweg')
     if(dims.autoParking && !amenity(map,o,'parking'))missing.push('Parkplatz')
     if(dims.autoBus && o.kind==='station' && !amenity(map,o,'bus'))missing.push('Bushalt')
+    if(dims.autoTaxi && o.kind==='station' && !amenity(map,o,'taxi'))missing.push('Taxistand')
     if(dims.autoAccess)unhide('paths')
   }
   commit()
@@ -1346,6 +1411,16 @@ function brush(p: Point, startHeight: number) {
     if (tool === 'water') unhide('water')
   }
 }
+function openActiveEndpoint(keyboard=false) {
+  if(!selected || !('points' in selected) || selected.shape || selected.kind==='tunnel' || extending || view.section!==undefined) return
+  const i=view.active, k=knots(selected)
+  if(i!==0 && i!==k.length-1)return
+  const a=view.grips.find(g=>g.kind==='anchor' && g.i===i)
+  const bar=document.querySelector<HTMLElement>('[data-a="curve-endpoint"]')?.getBoundingClientRect()
+  const visible=a && a.x>80 && a.y>70 && a.x<(compact()?innerWidth:inspector.getBoundingClientRect().left) && a.y<innerHeight-60
+  endpointPopup(selected,i,visible?a.x:bar?bar.left+bar.width/2:innerWidth/2,visible?a.y:bar?.top??innerHeight/2)
+  if(keyboard && !popup.hidden)popup.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({preventScroll:true})
+}
 function endpointPopup(r:Route, i:number, x:number, y:number) {
   const anchors=knots(r)
   if (r.kind==='tunnel' || (i!==0 && i!==anchors.length-1) || dist(anchors[0],anchors.at(-1)!)<=.5) return
@@ -1357,8 +1432,21 @@ function endpointPopup(r:Route, i:number, x:number, y:number) {
   popup.hidden=false
   const w=popup.offsetWidth,h=popup.offsetHeight
   const edge=compact()?innerWidth:Math.min(innerWidth,inspector.getBoundingClientRect().left||innerWidth)
-  popup.style.left=clamp(x+18+w>edge?x-w-18:x+18,8,innerWidth-w-8)+'px'
-  popup.style.top=clamp(y-h*.38,8,innerHeight-h-8)+'px'
+  // Open toward free space, keeping the anchor and its tangent accessible.
+  const right=clamp(edge,Math.min(innerWidth,w+16),innerWidth)
+  const margin=48, inset=8, options=[
+    [x+margin,y-h*.38],[x-w-margin,y-h*.38],[x-w*.5,y+margin],[x-w*.5,y-h-margin],
+  ]
+  const handles=view.grips.filter(g=>g.i===i&&g.kind!=='plus')
+  const locations=options.map(([u,v])=>{
+    const l=clamp(u,inset,right-w-inset), t=clamp(v,inset,innerHeight-h-inset)
+    const covered=(a:number,b:number)=>a>l-13&&a<l+w+13&&b>t-13&&b<t+h+13
+    const score=Math.abs(u-l)+Math.abs(v-t)+(covered(x,y)?3000:0)+
+      handles.reduce((cost,g)=>cost+(covered(g.x,g.y)?g.kind==='anchor'?2000:450:0),0)
+    return {l,t,score}
+  }).sort((a,b)=>a.score-b.score)
+  popup.style.left=locations[0].l+'px'
+  popup.style.top=locations[0].t+'px'
   popup.scrollTop=0
 }
 function nextSection(action:string) {
@@ -1433,7 +1521,7 @@ function toggleMenu(name: string) {
     return
   }
   popup.innerHTML =
-    name==='travel'?ui.travelMenu():name === 'look' ? ui.lookPanel(view) : name === 'project' ? ui.projectMenu() : ui.exportMenu()
+    name==='travel'?ui.travelMenu():name === 'look' ? ui.lookPanel(view) : name === 'project' ? ui.projectMenu(!!trafficExample,!!originalProject) : ui.exportMenu()
   popup.dataset.name = name
   popup.hidden = false
   const r = act(name).getBoundingClientRect()
@@ -1501,6 +1589,24 @@ inspector.addEventListener('contextmenu',e=>{
 const dice = () => Math.floor(10000 + Math.random() * 90000)
 async function action(a: string) {
   tip.hidden = true
+  if(a==='board'||a==='alight'||a==='request-stop'){
+    const sim=view.mobility
+    if(!sim)return
+    if(a==='request-stop')sim.request()
+    else {
+      const issue=a==='board'?sim.board(view.eye.position,true):sim.alight()
+      if(issue)notify(issue)
+    }
+    return
+  }
+  if(a.startsWith('change-')){
+    const mode=landModes.find(m=>a==='change-'+m)
+    if(mode){
+      const issue=view.drive.switchMode(view,mode)
+      if(issue)notify(issue)
+      return
+    }
+  }
   if (preview && ['save', 'glb', 'png', 'map-image', 'ue', 'r16', 'quests', 'walk'].includes(a)) {
     popup.hidden = true
     notify('Bitte zuerst die Insel übernehmen oder die Vorschau verwerfen.')
@@ -1530,10 +1636,21 @@ async function action(a: string) {
   }
   if(a.startsWith('ride-')){
     popup.hidden=true
+    if(preview){notify('Übernimm zuerst die Inselvorschau.');return}
+    if(a==='ride-bus'||a==='ride-taxi'){
+      const wasRunning=view.running
+      view.hidden.delete('road');view.visibility()
+      view.traffic(true);ui.trafficLabel(true)
+      if(!view.mobility?.services.some(s=>s.shuttle.line.taxi===(a==='ride-taxi'))){
+        if(!wasRunning){view.traffic(false);ui.trafficLabel(false)}
+        notify('Keine Linie verfügbar. Zwei erreichbare Halte oder eine längere Straße anlegen.')
+        return
+      }
+    }
     travelMode=a.slice(5) as Vehicle
     inspector.classList.remove('open')
     pickingWalk=true;canvas.style.cursor='crosshair'
-    notify(travelNames[travelMode]+' · Start auf der Karte anklicken · Esc zum Abbrechen',60000)
+    notify(travelNames[travelMode]+(['bus','taxi'].includes(travelMode)?' · Linie auf der Karte wählen und mitfahren':' · Start auf der Karte anklicken')+' · Esc zum Abbrechen',60000)
     return
   }
   if(a.startsWith('zone-')||a.startsWith('via-')){
@@ -1583,19 +1700,26 @@ async function action(a: string) {
     updatePanel()
     return
   }
-  if(selected?.kind==='river' && (a.startsWith('river-size-') || a.endsWith('-node'))){
-    const nodes=selected.knots!
-    if(a.startsWith('river-size-')){
+  if(a==='curve-endpoint'){openActiveEndpoint();return}
+  if(selected && 'points' in selected && selected.kind!=='tunnel' && /^(river|curve)-(next|prev)-node$/.test(a)){
+    const nodes=knots(selected)
+    if(!nodes.length)return
+    extending=''
+    view.section=view.sectionHover=undefined
+    view.snapTarget=undefined
+    view.active=(view.active+nodes.length+(a.endsWith('next-node')?1:-1))%nodes.length
+    view.outline(selected)
+    updatePanel()
+    return
+  }
+  if(selected?.kind==='river' && a.startsWith('river-size-')){
+      const nodes=selected.knots??=knots(selected)
       const [width,bank,depth]=[[14,9,5],[38,16,10],[82,26,17]][Number(a.at(-1))]
       checkpoint()
       Object.assign(selected,{w:width,bank,depth})
       nodes.forEach(p=>p.width=width)
       resample(selected)
       commit()
-    }else{
-      view.active=(view.active+nodes.length+(a==='river-next-node'?1:-1))%nodes.length
-      view.outline(selected)
-    }
     updatePanel()
     return
   }
@@ -1652,7 +1776,7 @@ async function action(a: string) {
     extending = ''
     view.section = view.section === undefined ? -1 : undefined
     view.sectionHover = undefined
-    if (view.section !== undefined) notify('Abschnitt glätten · Start- und Endpunkt anklicken')
+    if (view.section !== undefined && closed) notify('Abschnitt glätten · Start- und Endpunkt anklicken')
     inspector.classList.remove('open')
     redrawGuides()
     updatePanel()
@@ -1699,7 +1823,8 @@ async function action(a: string) {
       dims.base = 'auto'
       dims.startHeight = dims.endHeight = 0
     } else {
-      choose('building', option as Mode)
+      if(option==='bus'||option==='taxi'){choose('rail','stop');dims.taxi=option==='taxi'}
+      else choose('building', option as Mode)
       dims.align = true
     }
     dock = parent
@@ -1730,7 +1855,7 @@ async function action(a: string) {
     const [start, next] = a === 'walk-a' ? [track[0], track[1]] : [track.at(-1)!, track.at(-2)!]
     inspector.classList.remove('open')
     pickingWalk = false
-    view.walk(start, start.y)
+    view.drive.enter(view,'walk',start,start.y)
     view.aim = Math.atan2(start.x - next.x, start.z - next.z)
     view.pitch = Math.atan2(next.y - start.y, dist(next, start)) + 0.045
     return
@@ -1914,7 +2039,7 @@ async function action(a: string) {
       case 'traffic':
         if (
           !view.running &&
-          !map.routes.some((r) => r.kind === 'road' || r.kind === 'rail') &&
+          !map.routes.some((r) => ['road','rail','foot','bike'].includes(r.kind)) && !map.heights.some(h=>h<-.9) &&
           !map.people?.some((n) => n.enabled && n.home)
         ) {
           notify('Lege eine Bahnstrecke, eine Straße oder einen NPC mit Zuhause an.')
@@ -1930,8 +2055,7 @@ async function action(a: string) {
         view.traffic(!view.running)
         ui.trafficLabel(view.running)
         updatePanel()
-        notify(view.running ? (view.trains.length ? 'Simulation · '+view.trains.length+(view.trains.length===1?' Zug':' Züge') :
-          map.routes.some(r=>r.kind==='rail')?'Gleise zu kurz für einen Zug.':'Simulation läuft') : 'Simulation pausiert')
+        notify(view.running ? [view.trains.length?view.trains.length+(view.trains.length===1?' Zug':' Züge'):'',view.mobility?.summary].filter(Boolean).join(' · ')||'Simulation läuft' : 'Simulation pausiert')
         break
       case 'help':
       case 'keys':
@@ -1944,6 +2068,33 @@ async function action(a: string) {
       case 'rename':
         rename()
         break
+      case 'traffic-example':
+      case 'traffic-return': {
+        if(!trafficExample)break
+        if(points.length||preview||extending){notify('Laufende Bearbeitung zuerst abschließen oder abbrechen.');break}
+        if(originalProject){
+          if(a==='traffic-example'&&JSON.stringify(map)!==originalProject.snapshot){
+            ui.dialog('<p>Änderungen an der Testkarte gehen beim Verlassen verloren. Über „Projekt speichern“ kannst du sie vorher exportieren.</p><button class="action secondary full" data-a="close">Weiter testen</button><button class="action primary full" data-a="traffic-return">Test beenden</button>','Zurück zum Projekt')
+            break
+          }
+          if(box.open)box.close()
+          const previous=originalProject
+          originalProject=undefined
+          undo.splice(0,undo.length,...previous.undo)
+          redo.splice(0,redo.length,...previous.redo)
+          load(previous.map)
+          notify('Projekt wieder geöffnet')
+        }else if(a==='traffic-example'){
+          let sample:Project
+          try{sample=readProject(new TextDecoder().decode(Uint8Array.from(atob(trafficExample),c=>c.charCodeAt(0))))}
+          catch{notify('Die Beispielkarte konnte nicht geladen werden.');break}
+          originalProject={map,undo:undo.splice(0),redo:redo.splice(0),snapshot:''}
+          load(sample)
+          originalProject.snapshot=JSON.stringify(map)
+          notify('Testkarte · Personenmenü → Bus → Strecke anklicken. Zurück über das Kartenmenü.',6500)
+        }
+        break
+      }
       case 'new':
         checkpoint()
         load(generate({ ...initial, land: 'flat', size: map.settings.size, town: false, density: 0 }))
@@ -1951,6 +2102,7 @@ async function action(a: string) {
         notify('Leere Karte · Strg Z zur vorherigen Karte')
         break
       case 'open':
+        if(originalProject){notify('Über das Kartenmenü zuerst zum Projekt zurückkehren.');break}
         file.click()
         break
       case 'ue':
@@ -2181,7 +2333,7 @@ document.addEventListener('change', (e) => {
       'traffic',
       'limit',
       'cars',
-      'dwell',
+      'dwell','taxi',
       'line',
       'arrows',
       'crosswalk',
@@ -2226,7 +2378,7 @@ document.addEventListener('change', (e) => {
       'd',
       'left',
       'right',
-      'stairs',
+      'stairs', 'railings',
       'grade',
       'lift',
       'kind',
@@ -2238,7 +2390,7 @@ document.addEventListener('change', (e) => {
     selected.knots![view.active].width = +input.value
     resample(selected)
   } else if (k === 'rotate' && 'angle' in selected) setRotation(selected,radians(+input.value))
-  else if (['base', 'parking', 'left', 'right', 'stairs', 'kind'].includes(k) && 'points' in selected) {
+  else if (['base', 'parking', 'left', 'right', 'stairs', 'railings', 'kind'].includes(k) && 'points' in selected) {
     if (k === 'stairs' && input.value === 'manual' && selected.stairs !== 'manual') {
       const { maxGrade } = pathProfile(map, selected)
       if (maxGrade < 0.01 && !selected.lift) selected.lift = 3
@@ -2246,6 +2398,7 @@ document.addEventListener('change', (e) => {
     }
     if (k === 'kind') {
       if (input.value === 'bike') {
+        delete selected.railings
         delete selected.stairs
         delete selected.grade
         delete selected.lift
@@ -2401,9 +2554,22 @@ canvas.addEventListener('wheel', (e) => {
   finishTransform()
   view.magnify(Math.exp(-clamp(e.deltaY, -200, 200) * 0.0015), e.clientX, e.clientY)
 },{passive:false})
+function angleLock(p:Point, origin:Point={x:0,z:0}){
+  const step=Math.PI/4
+  const a=Math.round(Math.atan2(p.z-origin.z,p.x-origin.x)/step)*step
+  const length=dist(p,origin)
+  return {x:origin.x+Math.cos(a)*length,z:origin.z+Math.sin(a)*length}
+}
+function lockedPoint(p:Point, origin:Point){
+  const q=angleLock(p,origin),bounds=boundsOf(map)
+  const dx=q.x-origin.x,dz=q.z-origin.z
+  const f=Math.min(1,dx?((dx<0?bounds.min:bounds.max)-origin.x)/dx:1,dz?((dz<0?bounds.north:bounds.south)-origin.z)/dz:1)
+  view.snapTarget=undefined
+  return {x:origin.x+dx*f,z:origin.z+dz*f}
+}
 function hit(e: PointerEvent, objects = false) {
   const result = view.pick(e.clientX, e.clientY, objects)
-  if (result && !objects) result.p = snapPoint(result.p)
+  if (result && !objects) result.p = e.shiftKey&&points.length&&(isLine()||tunnelling()||tool==='island') ? lockedPoint(result.p,points.at(-1)!) : snapPoint(result.p)
   return result
 }
 function pointerDelta(d: Drag, x: number, y: number) {
@@ -2419,7 +2585,12 @@ function extensionGuide(r: Route, p: Knot) {
   view.outline(null, [], 0, { k, smooth: r.smooth !== false, active: extending === 'first' ? 0 : k.length-1 })
 }
 function hitGrip(x: number, y: number) {
-  return view.grips.slice().reverse().find(g => Math.hypot(g.x-x,g.y-y) < 11)
+  let best:Grip|undefined, gap=selected?.kind==='tunnel'?13:11
+  for(const g of view.grips){
+    const d=Math.hypot(g.x-x,g.y-y)
+    if(d<=gap){best=g;gap=d}
+  }
+  return best
 }
 function selectSection(i: number) {
   const start = view.section!
@@ -2427,7 +2598,7 @@ function selectSection(i: number) {
     view.section = i
     view.active = i
     if (closed) coastActive = i
-    notify('Punkt ' + (i+1) + ' · Jetzt den anderen Endpunkt wählen')
+    notify('')
     redrawGuides()
   } else {
     view.section = view.sectionHover = undefined
@@ -2472,7 +2643,21 @@ function moveEntity(e: Entity, old: Entity, dx: number, dz: number) {
       }
       return
     }
-    Object.assign(e, shift(old))
+    const pos=shift(old)
+    if((e.kind==='parking'||e.kind==='stop')&&magnet){
+      const road=closestTrack(pos,'road')
+      if(road&&road.d<road.route.w/2+e.d/2+13){
+        const q=roadside({...map,routes:[road.route]},pos,e.d,e.angle)
+        const lip=streetLip(road.route,view.world.tracks.get(road.route)!,q)
+        if(lip&&!lip.bridge&&Math.abs(lip.gap-e.d/2)<1.9){
+          Object.assign(e,q,{attached:road.route.id,yawOffset:0})
+          delete e.source
+          if(e.kind==='stop')e.offset=lip.y-height(map,q.x,q.z)-1
+          return
+        }
+      }
+    }
+    Object.assign(e, pos)
     if ('source' in e) delete e.source
     if ('zone' in e && (e.zone?.startsWith('tile')||e.kind==='bench'&&map.routes.some(r=>r.trail&&r.id===e.zone)))delete e.zone
     if ('attached' in e) {
@@ -2490,11 +2675,13 @@ canvas.onpointerdown = (e) => {
   }
   if (pickingWalk) {
     const spot = view.pick(e.clientX, e.clientY, true)
-    if (!spot || (spot.entity && 'x' in spot.entity && isBuilding(spot.entity))) {
+    const transit=travelMode==='bus'||travelMode==='taxi'
+    const platform=travelMode==='walk'&&spot?.entity&&['station','stop','parking','plaza'].includes(spot.entity.kind)
+    if (!spot || (!transit&&!platform&&spot.entity && 'x' in spot.entity && isBuilding(spot.entity))) {
       notify('Klicke auf eine freie Stelle am Boden.')
       return
     }
-    const issue=view.drive.enter(view,travelMode,spot.p)
+    const issue=transit?view.mobility!.board(spot.p,false,travelMode==='taxi'):view.drive.enter(view,travelMode,spot.p)
     if(issue){notify(issue);return}
     pickingWalk=false
     notify(travelNames[travelMode],900)
@@ -2502,7 +2689,7 @@ canvas.onpointerdown = (e) => {
   }
   if (!popup.hidden) {
     popup.hidden = true
-    return
+    if(popup.dataset.name!=='endpoint' || !(hitGrip(e.clientX,e.clientY)||view.endTips.some(t=>Math.hypot(t.x-e.clientX,t.y-e.clientY)<13)||view.hitCross(e.clientX,e.clientY)))return
   }
   if (compact() && inspector.classList.contains('open')) {
     inspector.classList.remove('open')
@@ -2521,7 +2708,7 @@ canvas.onpointerdown = (e) => {
   const x = e.clientX,
     y = e.clientY
   drag = { id: e.pointerId, x, y, ox: x, oy: y, moved: false, h: 0, action: 'click' }
-  const modifyingGrip=selected && 'points' in selected && !!hitGrip(x,y) && (selected.kind==='river'||!!selected.shape||!!selected.trail)
+  const modifyingGrip=!!hitGrip(x,y)||e.shiftKey&&(isLine()||!!extending||tunnelling()||tool==='island')
   if (e.button === 2 || ((e.altKey || e.shiftKey) && !modifyingGrip && !view.grab(x,y))) {
     drag.action = 'orbit'
     return
@@ -2596,10 +2783,7 @@ canvas.onpointerdown = (e) => {
       endpointPopup(selected,tip.i,x,y)
       return
     }
-    const g = view.grips
-      .slice()
-      .reverse()
-      .find((g) => Math.hypot(g.x - x, g.y - y) < (selected?.kind === 'tunnel' ? 13 : 9))
+    const g = hitGrip(x,y)
     if (g) {
       drag.action = 'grip'
       drag.e = selected
@@ -2639,7 +2823,7 @@ canvas.onpointerdown = (e) => {
     const target=view.pick(x,y)
     if (!target) { drag.action = 'pan'; return }
     drag.action = 'extend'
-    drag.anchor = captureLine(target.p, selected.kind, selected) ?? target.p
+    drag.anchor = e.shiftKey ? lockedPoint(target.p,selected.points.at(extending==='first'?0:-1)!) : captureLine(target.p, selected.kind, selected) ?? target.p
     extensionGuide(selected, drag.anchor)
     return
   }
@@ -2763,9 +2947,9 @@ canvas.onpointermove = (e) => {
   }
   if (!drag) {
     if (tool==='select') {
-      const grip=view.grab(x,y)
-      canvas.style.cursor=view.hitCross(x,y)?'move':grip?(grip.axis==='yaw'?'grab':'nesw-resize'):
-        view.endTips.some(t=>Math.hypot(t.x-x,t.y-y)<13)?'pointer':extending?'crosshair':'default'
+      const grip=view.grab(x,y), knot=hitGrip(x,y)
+      canvas.style.cursor=extending?'crosshair':view.hitCross(x,y)?'move':grip?(grip.axis==='yaw'?'grab':'nesw-resize'):
+        view.endTips.some(t=>Math.hypot(t.x-x,t.y-y)<13)||knot?.kind==='plus'?'pointer':knot?'grab':'default'
     }
     if (view.section !== undefined) {
       const g = hitGrip(x,y)
@@ -2778,7 +2962,7 @@ canvas.onpointermove = (e) => {
     }
     if(extending&&selected&&'points' in selected){
       const target=view.pick(x,y)
-      if (target) extensionGuide(selected,captureLine(target.p,selected.kind,selected)??target.p)
+      if (target) extensionGuide(selected,e.shiftKey?lockedPoint(target.p,selected.points.at(extending==='first'?0:-1)!):captureLine(target.p,selected.kind,selected)??target.p)
       else view.outline(selected)
       return
     }
@@ -2850,7 +3034,7 @@ canvas.onpointermove = (e) => {
     return
   }
   if ((drag.action === 'line' || drag.action === 'extend') && drag.anchor) {
-    const delta = pointerDelta(drag, x, y)
+    const raw = pointerDelta(drag, x, y), delta=e.shiftKey?angleLock(raw):raw
     if ((drag.action!=='extend' || extensionShape!=='straight') && !(mode==='trail'&&dims.automatic))
       pull(drag.anchor, delta.x, delta.z, extending === 'first')
     if (drag.action === 'extend' && selected && 'points' in selected) extensionGuide(selected, drag.anchor)
@@ -2863,9 +3047,9 @@ canvas.onpointermove = (e) => {
       x: clamp(g.p.x + delta.x, boundsOf(map).min, boundsOf(map).max),
       z: clamp(g.p.z + delta.z, boundsOf(map).north,boundsOf(map).south)
     }
-    if (g.kind === 'anchor') Object.assign(k,p)
+    if (g.kind === 'anchor') Object.assign(k,e.shiftKey?lockedPoint(p,points[(g.i+points.length-1)%points.length]):p)
     else if (g.kind === 'incoming' || g.kind === 'outgoing')
-      k[g.kind] = { x: clamp(p.x-k.x,-1000,1000), z: clamp(p.z-k.z,-1000,1000) }
+      k[g.kind] = e.shiftKey?angleLock({x:p.x-k.x,z:p.z-k.z}):{ x: clamp(p.x-k.x,-1000,1000), z: clamp(p.z-k.z,-1000,1000) }
     showIsland(points)
     return
   }
@@ -2891,7 +3075,7 @@ canvas.onpointermove = (e) => {
     if (r.kind === 'tunnel') {
       const point = hit(e)?.p
       if (point) {
-        r.points[g.i] = point
+        r.points[g.i] = e.shiftKey?lockedPoint(point,r.points[g.i===0?r.points.length-1:0]):point
         view.outline(r)
         updateProfile(r)
       }
@@ -2922,12 +3106,12 @@ canvas.onpointermove = (e) => {
       if(r.shape&&e.shiftKey&&drag.old&&'points' in drag.old){
         moveEntity(r,drag.old,delta.x,delta.z);view.outline(r);return
       }
-      const target=r.shape?undefined:captureLine(point,r.kind,r)
+      const target=e.shiftKey?lockedPoint(point,r.knots[g.i-1]??r.knots[1]):r.shape?undefined:captureLine(point,r.kind,r)
       if(target)point=target
       else if(snap)point={x:Math.round(point.x/10)*10,z:Math.round(point.z/10)*10}
       Object.assign(k,point)
     } else if (g.kind !== 'plus'){
-      const t={x:clamp(point.x-k.x,-1000,1000),z:clamp(point.z-k.z,-1000,1000)}
+      const raw={x:clamp(point.x-k.x,-1000,1000),z:clamp(point.z-k.z,-1000,1000)}, t=e.shiftKey?angleLock(raw):raw
       if(!e.altKey&&(r.kind==='river'||r.trail)&&g.i>0&&g.i<r.knots.length-1){
         const other=g.kind==='incoming'?'outgoing':'incoming'
         const original=drag.old&&'points' in drag.old?drag.old.knots??r.knots:r.knots
@@ -3141,6 +3325,15 @@ document.addEventListener('keydown', (e) => {
       e.preventDefault()
       exitWalk()
     } else if (view.walking) {
+      const riding=view.mobility?.riding
+      if((riding&&['e','h'].includes(e.key.toLowerCase()))||(view.drive.mode==='walk'&&view.mobility&&view.running&&e.key.toLowerCase()==='e')){
+        e.preventDefault();if(!e.repeat)void action(!riding?'board':e.key.toLowerCase()==='h'?'request-stop':'alight');return
+      }
+      if(/^[123]$/.test(e.key)&&landModes.some(m=>m===view.drive.mode)){
+        e.preventDefault()
+        if(!e.repeat)void action('change-'+landModes[Number(e.key)-1])
+        return
+      }
       view.held.add(e.key.toLowerCase())
       e.preventDefault()
     }
@@ -3152,6 +3345,11 @@ document.addEventListener('keydown', (e) => {
   if(pickingQuest&&key==='escape'){void action('quests');return}
   if (view.section !== undefined && key === 'escape') { void action('section'); return }
   if(extending&&(key==='enter'||key==='escape')){e.preventDefault();void action('extend-done');return}
+  if (key==='enter' && selected && 'points' in selected && !points.length && popup.hidden && !(e.target instanceof HTMLButtonElement)){
+    e.preventDefault()
+    if(!e.repeat)openActiveEndpoint(true)
+    return
+  }
   if (key === 'tab' && e.target === document.body) {
     e.preventDefault()
     void action('walk')
@@ -3188,8 +3386,15 @@ document.addEventListener('keydown', (e) => {
   } else if (key === 'x') void action('xray')
   else if (key === '0') view.reset()
   else if (key === 'delete' || key === 'backspace') {
+    e.preventDefault()
+    if(e.repeat)return
     if (closed) islandAction('island-remove')
-    else if (selected) erase(selected)
+    else if(points.length)history(true)
+    else if(extending) void action('extend-done')
+    else if(key==='backspace' && selected && 'points' in selected){
+      if(selected.kind!=='tunnel') void action('remove-knot')
+    }
+    else if (selected && key==='delete') erase(selected)
   } else if (key === 'r') {
     if (selected?.kind==='station' && selected.attached) {stationAction('station-flip');return}
     if (selected && 'angle' in selected) {
@@ -3208,7 +3413,8 @@ document.addEventListener('keyup', (e) => {
   view.held.delete(e.key.toLowerCase())
   if (e.key === ' ') space = false
 })
-window.addEventListener('blur', () => (space = false))
+window.addEventListener('blur', () => {space=false;heldLook=false;view.held.clear()})
+window.addEventListener('resize',()=>{if(!popup.hidden)popup.hidden=true})
 updatePanel()
 updateButtons()
 view.position()

@@ -1,5 +1,5 @@
 import {type Point,type Project,type Route,type TrailPlan,boundsOf,onMap,height,dist,clamp,lerp,rand,noise,nearest,nearObject,roadDistance} from './model'
-import {initKnots,simple,uid,isBuilding,fraction,resample} from './planning'
+import {initKnots,simple,uid,isBuilding,fraction,resample,footprint} from './planning'
 import {inside} from './landscape'
 import {atDistance,shift} from './network'
 import {pathProfile} from './paths'
@@ -30,7 +30,7 @@ class Open {
     return first.id
   }
 }
-function navigation(m:Project,plan:TrailPlan){
+function navigation(m:Project,plan:TrailPlan,cycle=false){
   const {min,max,north,south}=boundsOf(m),step=4,W=Math.round((max-min)/step)+1,H=Math.round((south-north)/step)+1
   const toPoint=(i:number)=>({x:min+(i%W)*step,z:north+Math.floor(i/W)*step})
   const toIndex=(p:Point)=>Math.round((p.x-min)/step)+Math.round((p.z-north)/step)*W
@@ -53,6 +53,7 @@ function navigation(m:Project,plan:TrailPlan){
     if(obstacles[i]||!onMap(m,p.x,p.z)||height(m,p.x,p.z)<.7)return penalty[i]=Infinity
     const forest=woods.some(r=>inside(p,r))
     const paved=streets.some(r=>roadDistance(r,p)<0)
+    if(cycle)return penalty[i]=1+.25*trees[i]+(paved?6:0)
     return penalty[i]=Math.max(.5,1.3+.72*noise(p.x,p.z,37,plan.seed)+.16*trees[i]-(forest?.2:0)+(paved?1.8:0))
   }
   function snap(p:Point){
@@ -83,7 +84,7 @@ function navigation(m:Project,plan:TrailPlan){
         path.reverse()
         if(dist(path[0],start)<step&&height(m,start.x,start.z)>.7)path[0]={x:start.x,z:start.z}
         if(dist(path.at(-1)!,end)<step&&height(m,end.x,end.z)>.7)path[path.length-1]={x:end.x,z:end.z}
-        return simple(path,2.7)
+        return simple(path,cycle?1.55:2.7)
       }
       const p=toPoint(id),y=height(m,p.x,p.z)
       for(const delta of [-W,W,-1,1,-W-1,-W+1,W-1,W+1]){
@@ -94,7 +95,9 @@ function navigation(m:Project,plan:TrailPlan){
         if(length>step&&(!Number.isFinite(cost(toIndex({x:p.x,z:q.z})))||!Number.isFinite(cost(toIndex({x:q.x,z:p.z})))))continue
         const slope=Math.abs(height(m,q.x,q.z)-y)/length
         const bend=prev[id]<0?0:Math.min(1.7,Math.abs(delta-(id-prev[id]))*.28)
-        const g=best[id]+length*(cost(i)+slope*slope*(plan.trail==='dirt'?38:21))+bend
+        const heading=prev[id]<0?0:Math.atan2(p.z-toPoint(prev[id]).z,p.x-toPoint(prev[id]).x)
+        const turn=prev[id]<0?0:1-Math.cos(heading-Math.atan2(q.z-p.z,q.x-p.x))
+        const g=best[id]+length*(cost(i)+slope*slope*(cycle?85:plan.trail==='dirt'?38:21))+(cycle?turn*10:bend)
         if(g>=best[i])continue
         best[i]=g;prev[i]=id;open.push(i,g+.5*dist(q,end))
       }
@@ -102,6 +105,40 @@ function navigation(m:Project,plan:TrailPlan){
     return []
   }
   return find
+}
+// Preserve deliberate Bézier handles. Fit only the legs that need a detour,
+// and validate the sampled curve again because smoothing may cut a corner.
+export function routeCycle(m:Project,r:Route,anchors:import('./model').Knot[]){
+  if(anchors.length>32||anchors.some(a=>a.incoming||a.outgoing))return true
+  const obstacles=m.objects.filter(o=>isBuilding(o)||o.kind==='rock')
+  const clear=(q:Point)=>onMap(m,q.x,q.z)&&height(m,q.x,q.z)>.3&&!obstacles.some(o=>footprint(o,q,r.w/2+.18))
+  const sample=(a:Point,b:Point,t:number)=>({x:lerp(a.x,b.x,t),z:lerp(a.z,b.z,t)})
+  const out=[anchors[0]]
+  let find:ReturnType<typeof navigation>|undefined
+  for(let i=1;i<anchors.length;i++){
+    const a=anchors[i-1],b=anchors[i],n=Math.ceil(dist(a,b)/2)
+    let prev=height(m,a.x,a.z),avoid=false
+    for(let k=1;k<=n;k++){
+      const p=sample(a,b,k/n),y=height(m,p.x,p.z)
+      if(!clear(p)||Math.abs(y-prev)>.32){avoid=true;break}
+      prev=y
+    }
+    if(!avoid){out.push(b);continue}
+    find??=navigation(m,{w:r.w+2,trail:'dirt',branches:0,benches:false,seed:m.settings.seed,stops:anchors},true)
+    const bypass=find(a,b)
+    if(!bypass.length||dist(a,bypass[0])>4||dist(b,bypass.at(-1)!)>4)return false
+    out.push(...bypass.slice(1,-1),b)
+  }
+  if(out.length>512)return false
+  if(out.length>anchors.length)initKnots(r,out,true)
+  const safe=()=>r.points.every((p,i)=>{
+    const a=r.points[Math.max(0,i-1)],n=Math.max(1,Math.ceil(dist(p,a)))
+    for(let k=0;k<=n;k++)if(!clear(sample(a,p,k/n)))return false
+    return true
+  })
+  if(safe())return true
+  initKnots(r,out,false)
+  return safe()
 }
 export function generateTrails(m:Project,plan:TrailPlan){
   if(plan.stops.length<2||plan.stops.length>32)throw Error('Wähle Start, bis zu 30 Zwischenziele und ein Ziel.')

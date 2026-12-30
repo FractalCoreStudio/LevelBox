@@ -1,14 +1,13 @@
 import {chromium} from 'playwright-core'
-import {spawn,execFileSync} from 'node:child_process'
-import {readFileSync,existsSync,mkdtempSync,readdirSync,copyFileSync,mkdirSync,writeFileSync} from 'node:fs'
+import {spawn} from 'node:child_process'
+import {readFileSync,existsSync,mkdtempSync,readdirSync,copyFileSync,mkdirSync} from 'node:fs'
 import {setTimeout as delay} from 'node:timers/promises'
 import {strict as assert} from 'node:assert'
 mkdirSync('test-results',{recursive:true})
 const dir=mkdtempSync('test-results/transfer-')
 const generator=existsSync('../Generator/studio-bridge.cjs')?'../Generator':'Unreal/UE59/LevelBox/Generator'
-writeFileSync(dir+'/settings.json','{}')
-execFileSync(process.execPath,[generator+'/levelbox-next.cjs',dir,'--preview'],{windowsHide:true})
-copyFileSync(dir+'/Map.levelbox.json',dir+'/source.json')
+const fixture=existsSync('test-results/studio-check/Map.levelbox.json')?'test-results/studio-check/Map.levelbox.json':generator+'/../Examples/Nordhafen.levelbox.json'
+copyFileSync(fixture,dir+'/source.json')
 const child=spawn(process.execPath,[generator+'/studio-bridge.cjs',dir],{windowsHide:true})
 let browser
 try{
@@ -41,14 +40,35 @@ try{
  await page.locator('#send-ue').click()
  for(let i=0;i<60&&!existsSync(dir+'/transfer-1.json');i++)await delay(60)
  const source=JSON.parse(readFileSync(dir+'/transfer-1.json','utf8'))
- assert(source.shapes.length===3&&source.objects.length>200)
+ const inputs=JSON.parse(readFileSync(fixture,'utf8'))
+ assert.equal(source.name,inputs.name)
+ assert(source.routes.length>0&&source.objects.length>0)
+ assert.equal(source.shapes?.length??0,inputs.shapes?.length??0)
+ if(fixture.includes('studio-check'))assert(source.objects.length>200&&source.shapes.length===3)
  await action('project')
  await action('save')
  for(let i=0;i<60&&!existsSync(dir+'/Exports');i++)await delay(60)
  await delay(350)
  const file=readdirSync(dir+'/Exports')[0]
  assert.deepEqual(JSON.parse(readFileSync(dir+'/Exports/'+file)),source)
- console.log('Embedded edit, populated map transfer and project export OK.',issues)
+ const originalName=await page.locator('#project-name').innerText()
+ const snapshot=readFileSync(dir+'/draft.json','utf8')
+ await action('project')
+ await action('traffic-example')
+ assert.match(await page.locator('#project-name').innerText(),/Test .*Lindenhafen/)
+ await action('look')
+ await action('hour-12')
+ await page.locator('#scene').click({position:{x:330,y:140}})
+ await delay(380)
+ assert.equal(readFileSync(dir+'/draft.json','utf8'),snapshot)
+ assert.equal(readFileSync(dir+'/revision.txt','utf8'),'1')
+ await action('project')
+ await action('traffic-example')
+ await action('traffic-return')
+ assert.equal(await page.locator('#project-name').innerText(),originalName)
+ await delay(420)
+ assert.deepEqual(JSON.parse(readFileSync(dir+'/draft.json','utf8')),source)
+ console.log('Embedded edit, isolated test drive, return, populated map transfer and project export OK.',issues)
  assert.deepEqual(issues.filter(x=>!x.includes('404')),[])
 }finally{
  if(browser)await browser.close()
