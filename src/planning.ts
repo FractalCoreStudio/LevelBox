@@ -126,11 +126,12 @@ export function split(r: Route, i: number, t = .5) {
   a.outgoing = sub(l, a)
   d.incoming = sub(right, d)
   const extra = r.kind === 'river' ? { width: lerp(a.width??r.w,d.width??r.w,t) } : {}
-  k.splice(i + 1, 0, { ...h, ...extra,...(r.shape==='ridge'?{peak:lerp(a.peak??r.rise??60,d.peak??r.rise??60,t)}:{}), incoming: sub(m, h), outgoing: sub(n, h) })
+  k.splice(i + 1, 0, { ...h, ...extra,...(r.shape==='beach'?mixBeach(a,d,t):{}),...(r.shape==='ridge'?{peak:lerp(a.peak??r.rise??60,d.peak??r.rise??60,t)}:{}), incoming: sub(m, h), outgoing: sub(n, h) })
 }
+import {mixBeach,beachProfile} from './beach'
 export function resample(r: Route) {
   const k = r.knots!
-  if(r.shape&&r.shape!=='ridge'&&k.length>=3){
+  if(r.shape&&r.shape!=='ridge'&&r.shape!=='beach'&&k.length>=3){
     const loop=[k.at(-1)!,...k,k[0],k[1]]
     const step=clamp(Math.floor(600/k.length),2,18)
     r.points=k.flatMap((_,i)=>Array.from({length:step},(_,j)=>cubic(loop,i+1,j/step,r.smooth)))
@@ -138,6 +139,7 @@ export function resample(r: Route) {
     return
   }
   const p: Sample[] = [{ x: k[0].x, z: k[0].z }]
+  if(r.shape==='beach')Object.assign(p[0],beachProfile(k[0]))
   if(r.shape==='ridge')p[0].peak=k[0].peak??r.rise??60
   if (r.kind === 'river') p[0].width = k[0].width ?? r.w
   for (let i = 0; i < k.length - 1; i++) {
@@ -153,6 +155,7 @@ export function resample(r: Route) {
         : 1
     for (let j = 1; j <= count; j++) {
       const q: Sample = cubic(k, i, j / count, r.smooth)
+      if(r.shape==='beach')Object.assign(q,mixBeach(a,b,j/count))
       if (r.kind === 'river') {
         const t = j / count
         q.width = lerp(a.width ?? r.w, b.width ?? r.w, r.smooth === false ? t : t * t * (3 - 2 * t))
@@ -344,6 +347,8 @@ export function footprint(o: Item, p: Point, margin = 0) {
 // Segment vs oriented lot expanded by the road envelope. A narrow, rotated corner also counts.
 export function conflicts(o: Item, r: Route, m?: Project) {
   if (!routeType(r) && r.kind !== 'tunnel') return false
+  const boreLength = m && r.kind==='tunnel' ? length(r) : 0
+  let along=0
   const c = Math.cos(o.angle),
     s = Math.sin(o.angle)
   const U = (p: Point) => (p.x - o.x) * c + (p.z - o.z) * s,
@@ -353,6 +358,8 @@ export function conflicts(o: Item, r: Route, m?: Project) {
       b = r.points[i],
       dx = b.x - a.x,
       dz = b.z - a.z
+    const span=boreLength?Math.hypot(dx,dz):0
+    along+=span
     const sign = (o.z - a.z) * dx - (o.x - a.x) * dz < 0 ? -1 : 1
     const pad = edgeWidth(r, sign) + (o.source ? 1.7 : 0.65)
     const u = U(a),
@@ -363,10 +370,11 @@ export function conflicts(o: Item, r: Route, m?: Project) {
       d = o.d / 2 + pad
     if (Math.abs(u + du / 2) > w + Math.abs(du) / 2 || Math.abs(v + dv / 2) > d + Math.abs(dv) / 2) continue
     if (Math.abs(u * dv - v * du) > w * Math.abs(dv) + d * Math.abs(du)) continue
-    if (m && r.kind === 'tunnel' && r.points.length === 2) {
+    if (m && boreLength) {
       const buried = (x: number, z: number) => {
         const t = clamp(((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1))
-        return height(m, x, z) > lerp(portalY(m, a), portalY(m, b), t) + 0.65 * r.w + 1
+        const progress=(along-span+t*span)/boreLength
+        return height(m, x, z) > lerp(portalY(m,r.points[0]),portalY(m,r.points.at(-1)!),progress) + 0.65 * r.w + 1
       }
       if (
         buried(o.x, o.z) &&

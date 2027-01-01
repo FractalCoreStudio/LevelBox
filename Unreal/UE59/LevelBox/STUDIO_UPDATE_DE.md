@@ -1,8 +1,16 @@
-# Level Box Studio · 0.12 Preview 2
+# Level Box Studio · 0.13.0
 
 Im Kartenmenü **Lindenhafen testen** öffnet die [Testkarte mit Steuerung und Grenzen](VERKEHRSTEST_DE.md). **Zurück zum Projekt** stellt den vorherigen Entwurf wieder her.
 
-Diese interne Version ist für UE 5.9 unter Windows und den Offline-Editor gebaut. Für die Abnahme zuerst eine neue Karte oder eine Kopie verwenden. Den ursprünglichen Zwischenstand für den Vergleich aufbewahren. Seine lokale Speicherung ist getrennt. Um einen Entwurf daraus zu übernehmen, im Zwischenstand die Projektdatei speichern und im Studio über das Kartenmenü öffnen.
+Diese Vorabversion ist für UE 5.9 unter Windows und den Offline-Editor gebaut. Für die Abnahme zuerst eine neue Karte oder eine Kopie verwenden. Eigene Entwürfe vor dem Update über **Projekt speichern** sichern.
+
+## Neu in 0.13
+
+- **Gewässer → Strand** erzeugt eine editierbare Küstenkurve. Pro Anker lassen sich die Breite an Land, die Flachwasserzone und die Wassertiefe verändern. Palmen können entlang der Kurve oder einzeln gesetzt werden.
+- **Tunnel → Bézier** verbindet passende Straßen- und Gleisenden über frei formbare Zwischenanker.
+- **Personenmenü → Buslinien** ordnet die Halte für Hin- und Rückfahrt. **F** wechselt zwischen Sitzen und Stehen, **H** meldet den Haltewunsch, **E** steigt bei geöffneten Türen ein und aus.
+- **Detailmodus** neben dem Kartennamen bietet einen ersten lokalen Arbeitsbereich für Gebäude, Händler, Ausstattung und Queststationen.
+- Der Editor bündelt Autos beim Zeichnen und verwendet einen räumlichen Index für Bodenabfragen. Neue Einzelobjekte haben größenunabhängige Ausgangsmaße. Bestehende Entwürfe behalten ihre Maße.
 
 ## In Unreal loslegen
 
@@ -32,15 +40,19 @@ Beim Ersetzen einer vorhandenen Karte konnte Strg+Z im Unreal-Viewport die Quell
 | Kacheln | Auf ein freies Plus klicken, bestehende Kachel zum Neuwürfeln überfahren oder per Rechtsklick Biom, Seed und Bebauung einstellen. Das Innere der gewählten Kachel wird neu erzeugt. Vor großen Änderungen eine Projektkopie speichern. |
 | Bedienung | Die Achsen des Gizmos skalieren getrennt, der Mittelpunkt proportional, der Ring dreht. Shift mit Mausrad dreht, Strg mit Mausrad skaliert. WASD bewegt horizontal, Q und E ändern im Freiflug die Höhe. Die Schnellleiste über der Ansicht enthält die Kurvenaktionen. |
 | Darstellung | Beide Whitebox-Ansichten verwenden dunklere Straßen und hellere Gehwege. Die fünf Ansichtsoptionen sind gleich groß. Die Farblegende über der Karte entfällt. |
-| Testfahrten | Im Personenmenü selbst steuern oder in Bus und Taxi mitfahren. Auto und Fahrrad haben eine eigene Lenkung. Die Schiffsvorschau nutzt gerade, freie Wasserabschnitte. Komplexe Kollisionen und Hafenmanöver bleiben offen. |
+| Testfahrten | Im Personenmenü selbst steuern oder in Bus und Taxi mitfahren. Auto und Fahrrad haben eine eigene Lenkung. Schiffe planen um Ufer, Inseln und Stege herum. Die Simulation behandelt Brücken vorsichtshalber als gesperrt. Gegenseitiges Ausweichen auf dem Wasser und Hafenmanöver bleiben offen. |
 | Export | Gesamtkarte schreibt eine nordorientierte PNG über alle Kacheln mit 2048 Pixeln an der langen Seite. Für neue UE-Karten stehen detaillierte Gebäudeflächen zur Verfügung. Eigene Mesh-Zuordnungen und vorhandene Slots haben Vorrang. Bei sehr vielen Dreiecken fällt der Export für weitere Häuser auf Meshes zurück. |
 
-## Was geprüft ist
+## Prüfumfang für 0.13
+
+Geprüft wurden der Editor im Testfenster, der lokale Studio-Datenaustausch, der Generator und die exportierten Daten. Die Interaktionen umfassten auch das Bearbeiten und erneute Laden einer Linie, die Sitzposition im Bus, Bootssteuerung, Strand, Tunnel und Detailmodus. Die Testfahrt läuft im Editor. Ein eigenständiges Verkehrssystem im verpackten Unreal-Spiel ist noch offen.
+
+## Frühere Prüfungen im Projekt
 
 - Der TypeScript-Check und fokussierte Modelltests decken Kreuzungen, Haltepunkte, Bahnhöfe, Weichen, Höhenverläufe, Kacheln, Landschaft, Wanderwege, Hafen, Beleuchtung und den Unreal-Datenaustausch ab.
 - Die UI-Tests mit isolierten Karten decken unter anderem die sechs letzten Rückmeldungen, das Ziehen einer gemeinsamen Kreuzung, Rückgängig, das Setzen eines mehrgleisigen Bahnhofs, manuelle Béziergriffe, Wald mit Lichtung und das automatische Wegenetz ab.
 - Eine bebaute Testkarte wurde über die lokale Studio-Verbindung gesichert, übertragen und als Projektdatei verglichen. Das ist eine eigene Prüfung neben dem Import kleinerer Karten in UE.
-- Der Test in UE 5.9 umfasste eingebettetes WebGL 2, Übernahme, Umrissvorschau, Platzierung, Abbruch, Aktualisierung, fremde Actors, eigene Meshes und die Wiederherstellung der Flächen nach Strg+Z. Kein Nutzerlevel wurde gespeichert.
+- Der frühere Test in UE 5.9 umfasste eingebettetes WebGL 2, Übernahme, Umrissvorschau, Platzierung, Abbruch, Aktualisierung, fremde Actors, eigene Meshes und die Wiederherstellung der Flächen nach Strg+Z. Kein Nutzerlevel wurde gespeichert.
 
 ## Noch offen vor einer Freigabe
 

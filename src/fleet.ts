@@ -74,13 +74,24 @@ export function bus(){
   m.box(4.85,2.6,-.52,.04,.08,.24,yellow)
   m.box(4.85,2.6,.18,.04,.08,.92,ivory)
   const model=m.end()
-  const door=new Body()
-  for(const s of [-1,1]){
-    door.box(4.1,1,1.18*s,1.14,.92,.07,blue)
-    door.box(4.1,2,1.18*s,.06,1.4,.07,navy)
+  for(const side of [-1,1])for(const panel of [-1,1]){
+    const door=new Body()
+    door.box(0,1.57,0,.54,2.06,.08,navy)
+    door.box(0,1.2,0,.46,1.23,.09,blue)
+    door.box(0,2.16,0,.45,.69,.09,0x597c8a)
+    door.box(-panel*.22,1.35,0,.035,1.5,.1,yellow)
+    const leaf=door.end()
+    leaf.userData={side,panel}
+    model.add(leaf)
   }
-  model.add(door.end())
+  setDoors(model,1,0)
   return model
+}
+export function setDoors(model:T.Mesh,side:number,opening:number){
+  for(const panel of model.children){
+    const t=side===panel.userData.side?opening:0
+    panel.position.set(4.1+panel.userData.panel*(.275+.57*t),0,panel.userData.side*(1.18+Math.min(1,t*5)*.12))
+  }
 }
 export function taxi(color?:number){
   const paint=color??yellow
@@ -105,16 +116,71 @@ export function taxi(color?:number){
   m.box(.2,1.69,0,.045,.12,.5,navy)
   return m.end()
 }
-export function ship(){
+export function ship(kind:import('./sailing').VesselKind='small'){
   const m=new Body()
-  m.box(-.42,.19,0,6.6,.85,2.46,navy)
-  m.box(-.42,.66,0,6.6,.2,2.47,ivory)
-  m.add(new T.ConeGeometry(1.23,1.9,12).rotateZ(-Math.PI/2).scale(1,.4,1),3.76,.31,0,ivory)
-  m.box(-.1,1.24,0,3.3,1,1.93,blue)
-  m.box(-.1,1.69,0,3.17,.62,1.89,navy)
-  m.box(-.1,2,0,3.56,.16,2.08,ivory)
-  m.box(-1.1,2.65,0,.07,1.3,.07,ivory)
-  m.box(-1.28,3.14,0,.46,.32,.05,red)
+  const cargo=kind==='cargo',ferry=kind==='ferry',fishing=kind==='fishing'
+  const [length,beam,deck]=cargo?[46,10,2.7]:ferry?[23,7,1.32]:fishing?[12,4,1.06]:[8.4,2.65,.63]
+  // Flared sides, a broad stern and a fine bow. The waterline is local y=0.
+  const shell=(y:number,h:number,taper:number,color:number)=>{
+    const g=new T.CylinderGeometry(1,taper,h,32)
+    const pos=g.attributes.position
+    for(let i=0;i<pos.count;i++){
+      const u=pos.getX(i),v=pos.getZ(i)
+      const x=Math.sign(u)*Math.abs(u)**.72*length*.5
+      const z=Math.sign(v)*Math.abs(v)**.46*beam*.5*(1-.65*Math.max(0,u)**3)
+      pos.setXYZ(i,x,pos.getY(i),z)
+    }
+    g.computeVertexNormals()
+    m.add(g,0,y,0,color)
+  }
+  shell(deck*.25,deck*1.5,.75,fishing?0x167672:cargo?0x983f34:navy)
+  shell(deck,.14,1,fishing?yellow:ivory)
+  const cabin=(x:number,y:number,w:number,h:number,d:number)=>{
+    m.box(x,y+h*.5,0,w,h,d,ivory)
+    m.box(x,y+h*.63,0,w+.035,h*.43,d+.045,navy)
+    m.box(x,y+h,0,w+.28,.14,d+.28,blue)
+    for(const s of [-1,1]){
+      for(let i=0;i<=Math.ceil(w/1.26);i++)
+        m.box(x-w/2+w*i/Math.ceil(w/1.26),y+h*.63,s*d*.5,.095,h*.48,.11,ivory)
+      m.box(x+w/2,y+h*.63,s*d*.15,.093,h*.48,.1,ivory)
+    }
+  }
+  const bridge=cargo?-15:ferry?3:fishing?1.3:-.2
+  const roof=deck+(cargo?6.6:ferry?4.7:fishing?2.45:1.55)
+  if(cargo){
+    m.box(bridge,deck+2,0,5.3,4,7.1,ivory)
+    cabin(bridge,deck+4,6.1,2.6,8.1)
+    m.box(-18,deck+3.45,0,1.4,6.9,2.3,navy)
+    m.box(-18,deck+5.9,0,1.45,.8,2.34,yellow)
+    const colors=[0xbe5539,0x297487,0xe7b049,0x678884,0x30659a]
+    for(let i=0;i<4;i++)for(let j=-1;j<=1;j++)for(let k=0;k<(i===3?1:2);k++){
+      const x=-7.65+6.32*i,z=j*2.52,y=deck+1.24+k*2.43
+      m.box(x,y,z,6,2.36,2.38,colors[(i*3+j+1+k)%colors.length])
+      for(const side of [-1,1])m.box(x+side*2.92,y,z,.1,2.39,2.43,navy)
+    }
+  }else if(ferry){
+    cabin(-1,deck,15.2,2.5,5.5)
+    cabin(bridge,deck+2.5,5.4,2.2,4.7)
+    for(const s of [-1,1]){
+      m.box(-5,deck+3.74,s*1.6,1.55,2.5,1.08,red)
+      m.box(-5,deck+4.99,s*1.6,1.6,.4,1.12,navy)
+      m.box(-1,deck+.48,s*2.78,15.1,.35,.1,yellow)
+      for(let i=-6;i<=6;i+=2)m.box(i,deck+2.76,s*2.6,.08,.54,.08,ivory)
+      m.box(0,deck+3.02,s*2.6,12,.07,.07,ivory)
+    }
+  }else if(fishing){
+    cabin(bridge,deck,3.6,2.45,3.05)
+    for(const s of [-1,1]){
+      m.box(-3.7,deck+1.6,s*1.36,.14,3.2,.14,yellow)
+      m.box(-2,deck+.4,s*.81,1.05,.8,1.1,blue)
+      m.add(new T.TorusGeometry(.34,.1,6,16),.32,deck+.75,s*1.6,red)
+    }
+    m.box(-3.7,deck+3.18,0,.19,.19,2.93,yellow)
+    m.add(new T.CylinderGeometry(.63,.63,1.92,16).rotateX(Math.PI/2),-3.7,deck+1.44,0,navy)
+  }else cabin(bridge,deck,3.34,1.55,1.95)
+  m.box(bridge,roof+.86,0,.085,1.72,.085,ivory)
+  m.box(bridge-.22,roof+1.52,0,.52,.33,.06,red)
+  for(const s of [-1,1])m.box(bridge,roof+.12,s*beam*.32,.16,.14,.12,s<0?red:0x26b36c)
   return m.end()
 }
 export function rider(){

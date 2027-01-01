@@ -211,7 +211,13 @@ export const names: Record<Mode, [string, IconNode]> = {
   erase: ['Einzeln', MousePointer2],
   clear: ['Fläche', SquareDashed],
 }
+function beachControls(width:number, shelf:number, drop:number){
+  return range('Strandbreite','sandWidth',Math.round(width),4,90,' m')+
+    range('Flachwasserzone','shelf',Math.round(shelf),4,90,' m')+
+    range('Wassertiefe','drop',+drop.toFixed(1),.2,12,' m').replace('type="range"','step="0.1" type="range"')
+}
 export const dims = {
+  palms:false,beachCurve:true,sandWidth:28,shelf:24,drop:3,
   region: 'de' as keyof typeof regions,
   traffic: 'right' as 'right' | 'left',
   line: 'dash' as 'dash' | 'double' | 'solid' | 'off',
@@ -245,7 +251,7 @@ export const dims = {
   meadow:'wild' as keyof typeof meadows,
   rowGap:4, cover:75,
   canopy:'mixed',
-  boreTracks:1,interior:'road' as 'road'|'rail',tunnelWays:'none' as 'none'|'foot'|'bike'|'both',openCuts:false,autoConnect:true,
+  boreTracks:1,interior:'road' as 'road'|'rail',tunnelWays:'none' as 'none'|'foot'|'bike'|'both',openCuts:false,autoConnect:true,tunnelCurve:false,
   addStreet:false,lotKind:'mixed' as 'mixed'|'house'|'shop',
   rise:80,spread:105,areaCover:75,waySeed:28471,branches:2,benches:true,
   trail:'hike' as 'hike'|'dirt',automatic:true,blockKind:'park' as 'park'|'court'|'district'|'pond',replaceLots:false,
@@ -295,6 +301,7 @@ export const act = (a: string) => el(`[data-a="${a}"]`)
 export function mount() {
   el('header').innerHTML = `<div class="brand"><img src="/mark.svg" alt="" width="31">Level Box</div>${div}
  <button data-a="project" class="project"><span id="project-name"></span>${icon(ChevronDown, 15)}</button>
+ <button data-a="local-design" aria-pressed="false" class="ico" aria-label="Detailmodus" data-tip="Detailmodus · Orte, Ausstattung und Quests">${icon(ScanEye,18)}</button>
  <span id="saved" data-tip="Lokal gespeichert">${icon(CheckCheck, 17)}</span>
  <div id="modes"><button data-a="2d">${icon(MapIcon, 17)}2D</button><button data-a="3d" class="current">${icon(Box, 17)}3D</button><button data-a="travel" data-tip="Begehen, Flug & Fahrzeuge" aria-label="Begehen und Verkehrsmittel">${icon(PersonStanding, 18)}</button>
  <button data-a="look" data-tip="Ansicht & Tageszeit" aria-label="Ansicht & Tageszeit">${icon(Palette, 17)}<span id="look-name">Topografie</span>${icon(ChevronDown, 14)}</button>
@@ -594,7 +601,8 @@ function riverSettings(r: Partial<Route>, scale: number) {
 export function editorMode(o:Entity):Mode {
  if('points' in o){
    if(o.trail)return 'trail'
-   if(o.shape)return o.shape==='ridge'||o.shape==='woods'||o.shape==='grassland'||o.shape==='clearing'?o.shape:'block'
+   if(o.shape==='beach')return 'beachPaint'
+    if(o.shape)return o.shape==='ridge'||o.shape==='woods'||o.shape==='grassland'||o.shape==='clearing'?o.shape:'block'
  }
  return o.kind
 }
@@ -634,8 +642,13 @@ export function toolOptions(
     content+=size()+choice('Gebäude','lotKind',dims.lotKind,{mixed:'Gemischt',house:'Wohnhäuser',shop:'Läden'})+toggle('Neue Straße mitzeichnen','addStreet',dims.addStreet)
     hint='Über Straßenränder streichen, um freie Grundstücke zu bebauen. Mit neuer Straße einen Verlauf auf freiem Land ziehen.'
   }else if(mode==='beachPaint'){
-    content+=size()+range('Strandbreite','beach',dims.beach,4,80,' m',undefined,scale)+range('Stärke','power',dims.power,5,100,'%')
-    hint='An der Küste entlang malen. Der Pinsel modelliert flache Sandufer. Mit Land und Abtragen versetzt du die Wasserlinie.'
+    if(!started)content+='<div class="trail-mode" role="group" aria-label="Strand zeichnen">'+
+      '<button data-a="beach-curve" aria-pressed="'+dims.beachCurve+'">'+icon(PenTool,16)+' Bézier</button>'+
+      '<button data-a="beach-brush" aria-pressed="'+!dims.beachCurve+'">'+icon(Paintbrush,16)+' Pinsel</button></div>'
+    content+=(dims.beachCurve?'':size())+beachControls(dims.sandWidth,dims.shelf,dims.drop)+toggle('Palmen am Strand','palms',dims.palms)
+    hint=dims.beachCurve?'An der Küste klicken und ziehen. Ab zwei Punkten mit Enter übernehmen.':'Auf die Küste klicken oder am Ufer entlang streichen. Der Strand bleibt als Kurve editierbar.'
+    if(started)content+=textBtn('finish',Check,'Strand übernehmen','primary full')+textBtn('cancel',X,'Abbrechen','secondary full')
+    else content+=(map.shapes??[]).map((r,i)=>r.shape==='beach'?textBtn('zone-'+i,Spline,'Strand · '+r.knots!.length+' Punkte','secondary full'):'').join('')
   }else if(['ridge','grassland','woods','clearing','block'].includes(mode)){
     const list=(map.shapes??[]).filter(s=>editorMode(s)===mode)
     const ridge=mode==='ridge'
@@ -727,13 +740,19 @@ export function toolOptions(
       range('Stegpaare','berths',dims.berths,1,8,'')+toggle('Wellenbrecher','breakwater',dims.breakwater)
     hint='Vom flachen Ufer ins Wasser ziehen oder die Richtung per Klick suchen lassen. Der Hafen setzt nur Abschnitte mit Platz. Mit V kannst du jeden Steg bearbeiten.'
   } else if (mode === 'tunnel') {
+    if(count<2)content+='<div class="trail-mode" role="group" aria-label="Tunnelverlauf">'+
+      '<button data-a="tunnel-direct" aria-pressed="'+!dims.tunnelCurve+'">'+icon(Cylinder,16)+' Gerade</button>'+
+      '<button data-a="tunnel-curve" aria-pressed="'+dims.tunnelCurve+'">'+icon(PenTool,16)+' Bézier</button></div>'
     content +=
       tunnelControls(dims,scale,true) +
       toggle('X-Ray · X', 'xray', xray) +
       `<div class="portal-steps"><span class="${started ? '' : 'active'}"><b>A</b> Eingang</span><i></i><span class="${started ? 'active' : ''}"><b>B</b> Ausgang</span></div><div id="tunnel-profile"></div>`
-    hint = started
+    hint = dims.tunnelCurve
+      ? 'Klicken setzt Anker, Ziehen formt die Kurve. Der letzte Anker ist Portal B. Enter oder Doppelklick übernimmt den Tunnel.'
+      : started
       ? 'Klicke für das zweite Portal auf die andere Bergseite. In 2D kannst du beide Seiten sehen.'
       : 'Setze zwei Portale an den Bergfüßen. Die Tunnelhöhe ergibt sich aus der geraden Verbindung von A nach B.'
+    if(started && dims.tunnelCurve)content+='<button class="action primary full" data-a="finish" '+(count<2?'disabled':'')+'>'+icon(Check,16)+' Tunnel übernehmen · '+count+' Anker</button>'
     if (started) content += textBtn('cancel', X, 'Abbrechen', 'secondary full')
   } else if (['river', 'rail', 'road', 'pier', 'foot', 'bike'].includes(mode)) {
     content +=
@@ -867,6 +886,9 @@ export function selection(o: Entity, map: Project, active = 0, entrance?: Entran
   const scale = map.settings.size / 1000
   if('points' in o&&o.shape){
     const i=Math.min(active,o.knots!.length-1),k=o.knots![i]
+    if(o.shape==='beach')return '<div class="lb-line"><strong>Strand · Punkt '+(i+1)+' / '+o.knots!.length+'</strong><small>Gelb verändert die Breite an Land. Blau bestimmt, wie weit die Flachwasserzone ins Meer reicht.</small></div>'+
+      beachControls(k.width!*scale,k.shelf!*scale,k.drop!*scale)+toggle('Palmen am Strand','palms',!!o.palms)+textBtn('beach-all',MoveHorizontal,'Profil auf alle Punkte anwenden','secondary full')+
+      toggle('Automatische Tangenten','smooth',o.smooth!==false)+textBtn('delete',Trash2,'Strand entfernen','danger full')
     const ridge=o.shape==='ridge'
     return '<div class="lb-line"><strong>'+zoneLabels[o.shape]+' · Punkt '+(i+1)+' / '+o.knots!.length+'</strong><small>Griffe ziehen zum Formen. Mit Umschalt und Ziehen an einem Anker verschiebst du die gesamte Kurve.</small></div>'+
       (ridge?range('Gipfel '+(i+1),'peak',k.peak??o.rise??80,0,460,' m',undefined,scale)+range('Flankenradius','w',o.w,15,350,' m',undefined,scale):
@@ -876,6 +898,9 @@ export function selection(o: Entity, map: Project, active = 0, entrance?: Entran
   }
   if (o.kind === 'tunnel')
     return (
+      '<div class="lb-line"><strong>Bézier · '+knots(o).length+' Anker</strong><small>Mit + einen Anker einfügen. Blaue Griffe formen die Kurve. Alt löst die Kopplung.</small></div>'+
+      textBtn('tunnel-split',Plus,'Zwischenpunkt einfügen','secondary full')+
+      toggle('Portale an Enden einrasten','autoConnect',dims.autoConnect)+
       tunnelControls(o,scale) +
       toggle('X-Ray · X', 'xray', xray) +
       `<div id="tunnel-profile">${tunnelProfile(map, o)}</div><p class="hint">Ziehe A oder B, um das Portal zu versetzen. Mit X siehst du alle Tunnel durch das Gelände.</p>` +
@@ -1297,7 +1322,7 @@ export function islandPanel(
       : 'Ziehe eine Fläche auf oder klicke zwei gegenüberliegende Ecken an.'
   const choose = `<div class="subtools shapes">${buttons.map(([k, im, name]) => `<button data-a="shape-${k}" class="${k === shape ? 'picked' : ''}">${icon(im, 20)}${name}</button>`).join('')}</div>`
   const summary = preview
-    ? `<div class="island-preview"><strong>${icon(TreePalm, 18)} Vorschau</strong><span>${(preview.area / 10000).toLocaleString('de-DE', { maximumFractionDigits: 2 })} ha · ${preview.count} Bäume</span></div>`
+    ? `<div class="island-preview"><strong>${icon(TreePalm, 18)} Vorschau</strong><span>${(preview.area / 10000).toLocaleString('de-DE', { maximumFractionDigits: 2 })} ha · ${preview.count} ${opts.foliage==='palm'?preview.count===1?'Palme':'Palmen':preview.count===1?'Baum':'Bäume'}</span></div>`
     : ''
   return (
     (closed ? summary + '<p class="hint">' + (editing >= 0 ? 'Insel ' + (editing+1) : 'Neue Insel') +
@@ -1310,7 +1335,7 @@ export function islandPanel(
     range('Küstenvariation', 'variation', opts.variation, 0, 100) +
     range('Max. Höhe', 'peak', opts.peak, 5, 180, ' m', undefined, scale) +
     range('Strandbreite', 'beach', opts.beach, 4, 50, ' m', undefined, scale) +
-    range('Walddichte', 'trees', opts.trees, 0, 100) +
+    choice('Bewuchs','foliage',opts.foliage??'mixed',{palm:'Palmen',mixed:'Mischwald'})+range('Pflanzdichte', 'trees', opts.trees, 0, 100) +
     (preview
       ? textBtn('island-apply', Check, 'Insel übernehmen', 'primary full') +
         textBtn('island-clear', X, 'Vorschau verwerfen', 'secondary full') +
@@ -1344,16 +1369,18 @@ function curveTools(curve:Route, active:number, extending:string, section?:numbe
   const count = anchors.length
   const i = Math.max(0, Math.min(active, count - 1))
   const first = anchors[0], last = anchors.at(-1)
-  const endpoint = !curve.shape && first && last && Math.hypot(first.x - last.x, first.z - last.z) > .5 &&
+  const endpoint = !curve.shape && curve.kind!=='tunnel' && first && last && Math.hypot(first.x - last.x, first.z - last.z) > .5 &&
     (i === 0 || i === count - 1) ? (i === 0 ? 'Start' : 'Ende') : ''
   const index = (i + 1) + ' / ' + count
   const marker = endpoint ?
     '<button data-a="curve-endpoint" class="curve-tip" data-tip="Anschluss wählen · Enter" aria-label="'+
     endpoint+' · Anker '+index+' · Anschluss wählen" aria-keyshortcuts="Enter">'+endpoint+icon(Plus, 15)+'</button>' :
     '<span class="anchor-number" aria-label="Anker '+index+'">'+index+'</span>'
-  const min = curve.shape && curve.shape !== 'ridge' ? 3 : 2
+  const min = curve.shape && curve.shape !== 'ridge' && curve.shape!=='beach' ? 3 : 2
   const reduce = curve.shape ? '' : btn(curve.kind === 'river' ? 'simplify-stream' : 'reduce-curve', Waypoints, 'Anker der Kurve reduzieren')
-  const remove = count > min ? btn('remove-knot', Minus, 'Anker '+(i+1)+' entfernen · Rücktaste') :
+  const remove = curve.kind==='tunnel' && (i===0||i===count-1)
+    ? btn('tunnel-split',Plus,'Zwischenpunkt am Portal einfügen') :
+    count > min ? btn('remove-knot', Minus, 'Anker '+(i+1)+' entfernen · Rücktaste') :
     '<button class="ico" disabled aria-label="Mindestens '+min+' Anker erforderlich" title="Mindestens '+min+' Anker erforderlich">'+icon(Minus)+'</button>'
   return '<div class="anchor-nav" role="group" aria-label="Aktiven Anker wählen">'+
     btn('curve-prev-node', ChevronLeft, 'Vorheriger Anker')+'<span aria-live="polite">'+marker+'</span>'+
@@ -1367,7 +1394,7 @@ export function quickTools(tool: Tool, mode: Mode, selected: Entity | null, s: {
   shape: IslandShape; closed: boolean; preview: boolean; ref: boolean; person: boolean; running: boolean
 }) {
   const strip=el('#curvebar')
-  const curve=selected&&'points' in selected&&selected.kind!=='tunnel'?selected:undefined
+  const curve=selected&&'points' in selected?selected:undefined
   const focused = strip.querySelector<HTMLElement>('[data-a]:focus-visible')?.dataset.a
   strip.hidden = !curve
   strip.innerHTML = curve ? curveTools(curve, s.active ?? 0, s.extending, s.section) : ''
@@ -1382,7 +1409,18 @@ export function quickTools(tool: Tool, mode: Mode, selected: Entity | null, s: {
   }
   const divider = () => tools.push(div)
   const section = () => add('section', Spline, s.section === undefined ? 'Abschnitt glätten' : 'Glätten abbrechen', s.section !== undefined)
-  if (selected && 'points' in selected && selected.kind !== 'tunnel') {
+  if(selected?.kind==='tunnel'){
+    add('portal-a',PenTool,'Ab Portal A weiterzeichnen')
+    add('portal-b',PenTool,'Ab Portal B weiterzeichnen')
+    divider()
+    add('connect-portals',Magnet,'Portale an Netz anschließen')
+    add('xray',ScanLine,'Tunnel durch Gelände sehen')
+  } else if (!selected && tool==='road' && mode==='tunnel' && s.count){
+    if(s.count<2)add(dims.tunnelCurve?'tunnel-direct':'tunnel-curve',dims.tunnelCurve?Cylinder:PenTool,dims.tunnelCurve?'Geraden Tunnel zeichnen':'Bézier-Tunnel zeichnen')
+    if(dims.tunnelCurve && s.count>=2)add('finish',Check,'Tunnel übernehmen')
+    add('undo',Undo2,'Letzten Anker entfernen')
+    add('cancel',X,'Tunnel verwerfen')
+  } else if (selected && 'points' in selected) {
     if (selected.kind==='rail') add('station-place',TrainFront,'Bahnhof an dieser Strecke platzieren')
     add('mode-' + editorMode(selected), PenTool, names[editorMode(selected)][0] + ' neu zeichnen')
     divider()
@@ -1484,7 +1522,7 @@ function railPanel(m:Project, route?:Route) {
 }
 
 function treeMix() {
-  return choice('Baumarten','canopy',dims.canopy,{mixed:'Mischwald',pine:'Nadelbäume',leaf:'Laubbäume'})
+  return choice('Baumarten','canopy',dims.canopy,{mixed:'Mischwald',pine:'Nadelbäume',leaf:'Laubbäume',palm:'Palmen'})
 }
 function plantingOptions(kind:string,v:Item|typeof dims,scale:number) {
   const hedge=kind==='hedge', field=kind==='field'
@@ -1522,7 +1560,7 @@ export function travelMenu(){
   return optionGroup('Selbst steuern', entries([
     ['walk',PersonStanding,'Gehen'],['bike',Bike,'Fahrrad'],['car',Car,'Auto'],
     ['fly',Plane,'Freiflug'],['train',TrainFront,'Zug'],['ship',Ship,'Schiff'],
-  ]))+optionGroup('Mitfahren', entries([['bus',BusFront,'Bus'],['taxi',Car,'Taxi']]))
+  ]))+optionGroup('Mitfahren', entries([['bus',BusFront,'Bus'],['taxi',Car,'Taxi']])+'<button data-a="bus-manager">'+icon(Spline,19)+'<span>Buslinien</span></button>')
 }
 
 export function endpointMenu(route:Route,first:boolean,canClose:boolean,stations?:ReturnType<typeof endpointStations>) {

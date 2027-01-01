@@ -2,7 +2,7 @@ import { siteTown } from './frontage'
 import {applyLandscape,makeShape} from './landscape'
 import { composeRivers, generatedRiver } from './rivers'
 import { prepareTown, arrange, identify } from './planning'
-export type Sample = Point & { width?: number; peak?:number }
+export type Sample = Point & { width?: number; peak?:number; shelf?:number; drop?:number }
 export type Knot = Sample & { incoming?: Point; outgoing?: Point }
 export const regions = { de: 'Deutschland', jp: 'Japan', gb: 'Großbritannien', us: 'USA', fr: 'Frankreich' }
 export type Region = keyof typeof regions
@@ -84,7 +84,7 @@ export type ObjectKind =
   | 'bench'
   | 'signpost'
   | 'rock'
-export type LandKind='ridge'|'woods'|'grassland'|'clearing'|'park'|'district'|'court'|'pond'
+export type LandKind='beach'|'ridge'|'woods'|'grassland'|'clearing'|'park'|'district'|'court'|'pond'
 export type TrailPlan={stops:Point[];seed:number;branches:number;benches:boolean;trail:'dirt'|'hike';w:number}
 export type Route = Profile & {
   interior?:'road'|'rail'
@@ -92,6 +92,7 @@ export type Route = Profile & {
   tunnelWays?:'none'|'foot'|'bike'|'both'
   openCuts?:boolean
   approach?:string
+  palms?:boolean
   shape?:LandKind
   generatedPlot?:Plot
   tileFade?:boolean
@@ -137,6 +138,7 @@ export type Route = Profile & {
 }
 export const faces = { auto: 'Automatisch', front: 'Vorne', right: 'Rechts', back: 'Hinten', left: 'Links' }
 export type Item = Point & {
+  palm?:boolean
   taxi?:boolean
   opposite?:boolean
   zone?:string
@@ -199,7 +201,10 @@ export type Citizen = {
   speed: number
   enabled: boolean
 }
+export const busTarget=(o:Item)=>o.kind==='stop'&&!o.taxi||o.kind==='station'||o.kind==='konbini'
+export type BusLine={id:string;name:string;stops:string[];enabled?:boolean}
 export type Project = {
+  busLines?:BusLine[]
   shapes?:Route[]
   landDelta?:[number,number][]
   maskedTrees?:Item[]
@@ -562,22 +567,23 @@ export function curve(points: Point[]) {
 // cannot mask the steep face immediately beside the trunk.
 export function treeSite(m: Project, p: Point, width: number) {
   const y = height(m, p.x, p.z)
-  const reach = clamp(width * 0.46, 3.8, 10)
+  const unit=1000/m.settings.size
+  const reach = clamp(width * 0.46, 3.8*unit, 10*unit)
   const limit = Math.tan(((m.settings.maxSlope ?? 32) * Math.PI) / 180)
-  if (y <= 0.8 || !onMap(m,p.x-reach,p.z)||!onMap(m,p.x+reach,p.z)||!onMap(m,p.x,p.z-reach)||!onMap(m,p.x,p.z+reach)) return false
+  if (y <= 0.45*unit || !onMap(m,p.x-reach,p.z)||!onMap(m,p.x+reach,p.z)||!onMap(m,p.x,p.z-reach)||!onMap(m,p.x,p.z+reach)) return false
   for (const radius of [reach * 0.38, reach]) {
     for (let i = 0; i < 8; i++) {
       const a = (i * Math.PI) / 4
       const h = height(m, p.x + Math.cos(a) * radius, p.z + Math.sin(a) * radius)
-      if (h <= 0.3 || Math.abs(h - y) > limit * radius) return false
+      if (h <= 0.18*unit || Math.abs(h - y) > limit * radius) return false
     }
   }
   return true
 }
-export function addTree(m: Project, p: Point, rng: () => number) {
-  const h = 9 + rng() * 17
+export function addTree(m: Project, p: Point, rng: () => number,palm=false,zone?:string) {
+  const h = (palm?9+rng()*6:9 + rng() * 17)*1000/m.settings.size
   if (!treeSite(m, p, h * 0.5)) return
-  m.objects.push({ ...p, kind: 'tree', w: h * 0.5, d: h * 0.5, h, angle: rng() * 6.28, style: rng() })
+  m.objects.push({ ...p,...(palm?{palm:true}:{}),...(zone?{zone}:{}), kind: 'tree', w: h * 0.5, d: h * 0.5, h, angle: rng() * 6.28, style: rng() })
 }
 export function develop(
   m: Project,

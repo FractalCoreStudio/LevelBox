@@ -16,6 +16,23 @@ export function arch(width: number, extra = 0) {
   return p
 }
 export const portalY = (m: Project, p: Point) => Math.max(0, height(m, p.x, p.z)) + .2
+// A portal joins a real end node, never an arbitrary point on the running line.
+// Return a copy so pulling a draft handle cannot modify an existing route.
+export function portalSnap(m: Project, p: Point, interior: Route['interior'], limit: number,
+  skip?: Route, visible: (r: Route) => boolean = () => true) {
+  let best: Point | undefined
+  for (const host of m.routes) {
+    if (host.kind !== (interior ?? 'road') || host.base === 'bridge' || host.yard ||
+        host.points.length < 2 || !visible(host) || (skip?.id && host.approach === skip.id)) continue
+    for (const end of [host.points[0],host.points.at(-1)!]) {
+      const gap = dist(end,p)
+      if (gap >= limit || height(m,end.x,end.z)<0) continue
+      limit=gap
+      best={x:end.x,z:end.z}
+    }
+  }
+  return best
+}
 export const boreMinimum=(v:Partial<Route>)=>
   (v.interior==='rail'?6+5*((v.boreTracks??1)-1):8)+(v.tunnelWays==='both'?6:v.tunnelWays&&v.tunnelWays!=='none'?3:0)+2
 // One cross-section drives sleepers, rolling stock and the ride camera.
@@ -38,6 +55,14 @@ export const tunnelIssue = (m: Project, r: Route) => {
     b = r.points.at(-1)!
   if (!a || !b || dist(a, b) < Math.max(5, r.w * 0.65)) return 'Setze die Portale weiter auseinander.'
   if ([a, b].some((p) => height(m, p.x, p.z) < 0)) return 'Beide Portale müssen an Land liegen.'
+  for(let i=1;i<r.points.length-1;i++){
+    const p=r.points[i], before=r.points[i-1], after=r.points[i+1]
+    const dx=p.x-before.x, dz=p.z-before.z, ex=after.x-p.x, ez=after.z-p.z
+    const span=Math.hypot(dx,dz)*Math.hypot(ex,ez)
+    if(span<1e-8)continue
+    if(dx*ex+dz*ez < 0 || dist(before,after)*span < Math.abs(dx*ez-dz*ex)*r.w*1.1)
+      return 'Der Bogen ist für diese Tunnelbreite zu eng. Ziehe die Griffe weiter auseinander.'
+  }
   return ''
 }
 
@@ -68,7 +93,22 @@ export function cuts(m: Project) {
       const base = y
       const above = (p: V) => p[1] - base - grade * along(p)
       y += len * grade
-      const planes: Plane[] = [along, (p) => len - along(p), (p) => above(p) + 0.14]
+      // Neighbouring sections meet on a shared bisector. Perpendicular cuts on
+      // each chord would leave terrain wedges at the outside of every bend.
+      const bisector = (a:Point,b:Point) => {
+        const l=dist(a,b)
+        if(!l)return 0
+        const dx=(b.x-a.x)/l, dz=(b.z-a.z)/l
+        return clamp((ux*dz-uz*dx)/Math.max(.001,1+ux*dx+uz*dz),-1,1)
+      }
+      const fromSlope=i>1?bisector(r.points[i-2],start):0
+      const toSlope=i+1<r.points.length?bisector(end,r.points[i+1]):0
+      const planes: Plane[] = [
+        p=>along(p)+fromSlope*lateral(p),
+        p=>len-along(p)-toSlope*lateral(p),
+        (p) => above(p) + 0.14,
+      ]
+      const d = .52*r.w*Math.hypot(1,Math.max(Math.abs(fromSlope),Math.abs(toSlope)))
       if(r.openCuts){
         // Daylight slots remove terrain above the bore only over the open sections.
         const travelled=distance;distance+=len
@@ -76,9 +116,12 @@ export function cuts(m: Project) {
         for(const [a,b] of daylightRuns(total)){
           const from=a-travelled,to=b-travelled
           if(to<=0||from>=len)continue
-          list.push({planes:[...planes,p=>along(p)-from,p=>to-along(p),p=>reach-lateral(p),p=>reach+lateral(p)],
-            minX:Math.min(start.x,end.x)-reach,maxX:Math.max(start.x,end.x)+reach,
-            minZ:Math.min(start.z,end.z)-reach,maxZ:Math.max(start.z,end.z)+reach})
+          const daylight:Plane[]=[...planes,p=>reach-lateral(p),p=>reach+lateral(p)]
+          if(from>0)daylight.push(p=>along(p)-from)
+          if(to<len)daylight.push(p=>to-along(p))
+          list.push({planes:daylight,
+            minX:Math.min(start.x,end.x)-d,maxX:Math.max(start.x,end.x)+d,
+            minZ:Math.min(start.z,end.z)-d,maxZ:Math.max(start.z,end.z)+d})
         }
       }
       const section = arch(r.w)
@@ -87,7 +130,6 @@ export function cuts(m: Project) {
           [v, k] = section[j]
         planes.push((p) => (v - u) * (h - above(p)) + (k - h) * (lateral(p) - u))
       }
-      const d = 0.52 * r.w
       list.push({
         planes,
         minX: Math.min(start.x, end.x) - d,
@@ -172,8 +214,9 @@ export function boreFloor(tracks: Map<Route, Track>, x: number, z: number, feet:
         b = t[i],
         dx = b.x - a.x,
         dz = b.z - a.z
-      const u = ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)
-      if (u < -1e-6 || u > 1 + 1e-6) continue
+      const fraction = ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)
+      if ((i===1 && fraction < -1e-6) || (i===t.length-1 && fraction > 1+1e-6)) continue
+      const u=clamp(fraction)
       const floor = lerp(a.y, b.y, u)
       if (
         Math.abs(floor - feet) > 1.45 ||

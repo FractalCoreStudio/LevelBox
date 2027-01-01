@@ -1,4 +1,6 @@
-import {type Point,height,clamp,dist,onMap} from './model'
+import {type Point,clamp,dist,onMap} from './model'
+import {ship} from './fleet'
+import {Waterway,vessels} from './sailing'
 import {DrivingSurface,RoadVehicle} from './driving'
 import {atDistance,shift,type Track} from './network'
 import {railLane,railJoins,railCount} from './railway'
@@ -20,9 +22,24 @@ export class Drive {
   private angle=0
   private paths:Track[]=[]
   private vehicle?:RoadVehicle
+  private boat?:{water:Waterway;model:ReturnType<typeof ship>;yaw:number;phase:number}
+  playerPose(){
+    if(!this.vehicle)return
+    const {position:{x,y,z},yaw,bike}=this.vehicle
+    return {x,y,z,angle:-Math.PI/2-yaw,bike}
+  }
   leave(){
     this.vehicle?.dispose()
     this.vehicle=undefined
+    if(this.boat){
+      const {model}=this.boat
+      model.removeFromParent()
+      model.geometry.dispose()
+      model.material.dispose()
+      this.boat=undefined
+    }
+    this.line=undefined
+    this.paths=[]
     this.speed=0
     this.mode='walk'
   }
@@ -64,11 +81,26 @@ export class Drive {
       if(help)help.innerHTML=switches+'<span>'+(next?'W/S Fahrt · A/D Lenken · Leertaste Bremse · Shift schneller · R Blick zurücksetzen':'WASD · Shift sprinten')+' · Ziehen für Blick</span>'+(next?'<b id="ride-speed">0 km/h</b>':'')+'<button data-a="exitwalk">Zurück · Esc</button>'
       return ''
     }
-    this.speed=0;this.side=0;this.line=undefined;this.paths=[];this.dir=1
     if(mode==='ship'){
-      if(height(map,p.x,p.z)>-.2)return 'Wähle die offene Wasserfläche.'
-      floor=.08
-    }else if(mode==='fly')floor+=30*unit
+      const water=new Waterway(v.world.graded)
+      if(!water.clear(p))return 'Wähle tieferes, offenes Wasser mit Abstand zum Ufer und zu Stegen.'
+      this.leave()
+      const model=ship('small')
+      model.position.set(p.x,0,p.z)
+      model.scale.setScalar(unit)
+      v.scene.add(model)
+      this.mode=mode
+      v.walk(p,0)
+      this.boat={water,model,yaw:v.aim,phase:0}
+      v.pitch=-.2
+      this.tick(v,0)
+      const help=document.querySelector<HTMLElement>('#walk-help')
+      if(help)help.innerHTML='<span>Schiff · W/S Fahrt · A/D Ruder · Shift schneller · Ziehen für Blick · R Blick zurücksetzen</span> <b id="ride-speed">0 km/h</b> <button data-a="exitwalk">Zurück · Esc</button>'
+      return ''
+    }
+    this.leave()
+    this.side=0;this.dir=1
+    if(mode==='fly')floor+=30*unit
     else {
       let best=Infinity
       const routes=map.routes.filter(r=>!r.yard&&(
@@ -108,20 +140,41 @@ export class Drive {
     v.walk(p,floor)
     if(this.line){v.aim=this.angle;this.tick(v,0)}
     const help=document.querySelector<HTMLElement>('#walk-help')
-    if(help)help.innerHTML='<span>'+travelNames[mode]+' · '+(mode==='fly'?'WASD horizontal · Q/E Höhe':mode==='ship'?'W/S Fahrt · A/D Ruder':mode==='train'?'W/S Fahrt · Gleisführung':'W/S Fahrt · A/D Spur')+' · Ziehen für Blick</span> <b id="ride-speed"></b> <button data-a="exitwalk">Zurück · Esc</button>'
+    if(help)help.innerHTML='<span>'+travelNames[mode]+' · '+(mode==='fly'?'WASD horizontal · Q/E Höhe':mode==='train'?'W/S Fahrt · Gleisführung':'W/S Fahrt · A/D Spur')+' · Ziehen für Blick</span> <b id="ride-speed"></b> <button data-a="exitwalk">Zurück · Esc</button>'
     return ''
   }
   tick(v:View,dt:number){
-    if(this.vehicle){
+    const held=(s:string)=>Number(v.held.has(s)),forward=held('w')-held('s'),turn=held('d')-held('a')
+    if(this.boat){
+      const boat=this.boat,{water,model}=boat,p=model.position
+      const target=forward*vessels.small.speed*(forward<0?.45:held('shift')?1.65:1)
+      const response=dt*(forward?2.45:1.55)
+      this.speed+=clamp(target-this.speed,-response,response)
+      const rudder=-turn*dt*(.33+.36*clamp(Math.abs(this.speed)/5))
+      boat.yaw+=rudder
+      v.aim+=rudder
+      const d=this.speed*water.unit*dt
+      const next={x:p.x-d*Math.sin(boat.yaw),z:p.z-d*Math.cos(boat.yaw)}
+      if(water.passage(p,next)){p.x=next.x;p.z=next.z}
+      else this.speed=0
+      boat.phase+=dt*1.48
+      p.y=.065*water.unit*Math.sin(boat.phase)
+      model.rotation.set(.02*Math.sin(boat.phase*.83),boat.yaw+Math.PI/2,.012*Math.cos(boat.phase),'YXZ')
+      if(held('r')){v.aim=boat.yaw;v.pitch=-.2}
+      // The small boat's foredeck starts just beyond the wheelhouse at x=1.61 m.
+      model.localToWorld(v.eye.position.set(1.7,1.94,0))
+      v.eye.rotation.set(v.pitch,v.aim,0,'YXZ')
+    }else if(this.vehicle){
       this.vehicle.tick(v,dt)
       this.speed=this.vehicle.speed
+    }
+    if(this.boat||this.vehicle){
       const b=document.getElementById('ride-speed')
       if(b)b.textContent=(this.speed<0?'R ':'')+Math.round(Math.abs(this.speed)*3.6)+' km/h'
       return
     }
-    const held=(s:string)=>Number(v.held.has(s)),forward=held('w')-held('s'),turn=held('d')-held('a')
     const p=v.eye.position,map=v.project,unit=1000/map.settings.size
-    const speed={car:18,bus:13,taxi:13,train:28,bike:7,ship:11,fly:28,walk:2.6}[this.mode]
+    const speed=this.mode==='fly'||this.mode==='train'?28:13
     const target=forward*speed*(held('shift')?1.8:1)
     this.speed+=clamp(target-this.speed,-dt*speed*1.25,dt*speed*.8)
     const b=document.getElementById('ride-speed')
@@ -146,13 +199,11 @@ export class Drive {
       this.angle=yaw
       p.set(q.x,q.y+unit*(this.mode==='bus'?2.35:this.mode==='train'?3.15:1.34),q.z)
     }else{
-      const fly=this.mode==='fly'
-      if(!fly)v.aim-=turn*dt*.94
-      const side=fly?turn*speed*(held('shift')?1.8:1):0
+      const side=turn*speed*(held('shift')?1.8:1)
       const x=p.x+(side*Math.cos(v.aim)-this.speed*Math.sin(v.aim))*unit*dt
       const z=p.z-(side*Math.sin(v.aim)+this.speed*Math.cos(v.aim))*unit*dt
-      if(fly)p.y=clamp(p.y+(held('e')-held('q'))*unit*dt*speed,.5,1200)
-      if(onMap(map,x,z)&&(fly||height(map,x,z)<-.15))p.set(x,p.y,z)
+      p.y=clamp(p.y+(held('e')-held('q'))*unit*dt*speed,.5,1200)
+      if(onMap(map,x,z))p.set(x,p.y,z)
       else this.speed=0
     }
     v.eye.rotation.set(v.pitch,v.aim,0,'YXZ')

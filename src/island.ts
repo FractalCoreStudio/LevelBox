@@ -25,6 +25,7 @@ export type IslandRecipe = {
   peak: number
   beach: number
   trees: number
+  foliage?:'palm'|'mixed'
   outline: Point[]
 }
 export type IslandLayer = {
@@ -35,7 +36,7 @@ export type IslandLayer = {
   cleared: Item[]
 }
 export type IslandPreview = { project: Project; area: number; protected: boolean; count: number }
-export const defaults = { seed: 42716, variation: 64, peak: 46, beach: 16, trees: 32 }
+export const defaults = { seed: 42716, variation: 64, peak: 46, beach: 16, trees: 32, foliage:'palm' as IslandRecipe['foliage'] }
 const ease = (v: number) => {
   const t = clamp(v)
   return t * t * (3 - 2 * t)
@@ -179,10 +180,10 @@ export function makeIsland(source: Project, recipe: IslandRecipe, locked?: Uint8
     if (m.objects.length >= 15000) break
     const x = wx(k % (nx + 1)),
       z = world(Math.floor(k / (nx + 1)))
-    if (m.heights[k] < 4 || rng() > (trees / 100) * 0.24 || noise(x, z, 38, seed + 64) < 0.24 - trees / 140)
+    if (m.heights[k] < (recipe.foliage==='palm'?1:4) || rng() > (trees / 100) * (recipe.foliage==='palm'?.43:.24) || noise(x, z, 38, seed + 64) < 0.24 - trees / 140)
       continue
     const p = { x: x + (rng() - 0.5) * STEP, z: z + (rng() - 0.5) * STEP }
-    if (!nearRoad(m, p, 6) && !m.objects.some((o) => dist(o, p) < 6)) addTree(m, p, rng)
+    if (!nearRoad(m, p, 6) && !m.objects.some((o) => dist(o, p) < 6)) addTree(m, p, rng,recipe.foliage==='palm')
   }
   m.islandRecipe = structuredClone(recipe)
   return {

@@ -25,7 +25,7 @@ function line(id:string,kind:Route['kind'],w:number,xz:number[][],extras:Partial
 }
 line('bahn','rail',11,[[-305,-75],[-236,-54],[198,-54],[298,-21]],{tracks:2,cars:2,limit:50})
 line('ufer','road',14,[[-242,32],[265,32]])
-line('markt','road',14,[[100,-172],[100,119]])
+line('markt','road',14,[[100,-172],[100,119]],{signals:true,lightFrom:40,lightTo:90})
 line('kai','road',14,[[-242,119],[220,119]])
 line('ring','road',14,[[-235,32],[-235,119]])
 line('west','road',14,[[-236,-156],[100,-156]])

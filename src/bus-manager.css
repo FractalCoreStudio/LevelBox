@@ -1,0 +1,12 @@
+#bus-manager{display:grid;gap:12px;min-width:min(360px,70vw);font-size:13px}
+#bus-manager :is(select,input:not([type=checkbox])){background:#24292f;border:1px solid #383e43;border-radius:7px;padding:9px;color:#eef3f6;min-width:0;width:100%}
+#bus-manager .bm-row{display:flex;align-items:center;gap:6px;min-height:38px;justify-content:space-between}
+#bus-manager .bm-stops{max-height:34vh;overflow:auto}
+#bus-manager .bm-stops:empty,#bus-manager output:empty{display:none}
+#bus-manager b{color:#bbf673;min-width:20px}
+#bus-manager span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:230px}
+#bus-manager button{display:inline-flex;align-items:center;justify-content:center;gap:6px;background:#282c32;border-radius:7px;min-width:32px;min-height:32px;padding:5px}
+#bus-manager button:hover{background:#374049}
+#bus-manager button[data-line=save]{background:#b9fa6c;color:#162111;padding:10px;font-weight:650}
+#bus-manager small{color:#bdc9d1;line-height:1.55;max-width:400px}
+#bus-manager output{color:#ffb296}

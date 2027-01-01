@@ -2,7 +2,7 @@ import {platforms,railCount} from './railway'
 import {lightData} from './fixtures'
 import { boundsOf, isPlot } from './model'
 import { WalkMap, type WalkPoint } from './people'
-import type { Mesh } from 'three'
+import { Matrix4, Vector3, type Mesh, type InstancedMesh } from 'three'
 import { lanePlan } from './lanes'
 import { height, type Project, type Route, edgeWidth } from './model'
 import { atDistance, shift, parkingBays } from './network'
@@ -10,16 +10,18 @@ import type { build } from './geometry'
 import { pathProfile } from './paths'
 
 // The UE importer reads triangle soup in cm (X,Y,Z up), float32 LE positions and linear RGBA8.
-function pack(mesh: Mesh, cm: number, start = 0, end = mesh.geometry.getAttribute('position').count) {
+function pack(mesh: Mesh, cm: number, start = 0, end = mesh.geometry.getAttribute('position').count, transform?: Matrix4) {
   const pos = mesh.geometry.getAttribute('position'),
     col = mesh.userData.original ?? mesh.geometry.getAttribute('color')
   const bytes = new Uint8Array((end-start) * 16),
-    data = new DataView(bytes.buffer)
+    data = new DataView(bytes.buffer), point = new Vector3()
   for (let i = start; i < end; i++) {
     const k = (i-start) * 16
-    data.setFloat32(k, pos.getX(i) * cm, true)
-    data.setFloat32(k + 4, pos.getZ(i) * cm, true)
-    data.setFloat32(k + 8, pos.getY(i) * cm, true)
+    point.set(pos.getX(i),pos.getY(i),pos.getZ(i))
+    if(transform)point.applyMatrix4(transform)
+    data.setFloat32(k, point.x * cm, true)
+    data.setFloat32(k + 4, point.z * cm, true)
+    data.setFloat32(k + 8, point.y * cm, true)
     bytes[k + 12] = Math.round(col.getX(i) * 255)
     bytes[k + 13] = Math.round(col.getY(i) * 255)
     bytes[k + 14] = Math.round(col.getZ(i) * 255)
@@ -87,7 +89,7 @@ export function unrealScene(m: Project, world: ReturnType<typeof build>) {
   for (const [i, o] of m.objects.entries()) {
     if(isPlot(o.kind))continue
     const y = height(['tree','lamp','bench','signpost','parking','house','shop','tower'].includes(o.kind)?world.graded:m, o.x, o.z) + (o.offset ?? 0)
-    sockets.push(socket(o.kind, o.x, o.z, y, o.angle, 'Base', i, [o.w, o.d, o.h], [], o.style))
+    sockets.push(socket(o.palm?'palm':o.kind, o.x, o.z, y, o.angle, 'Base', i, [o.w, o.d, o.h], [], o.style))
     const entry = world.access.doors.get(o)
     if (!entry) continue
     const { door, step, link, angle } = entry
@@ -256,6 +258,23 @@ export function unrealScene(m: Project, world: ReturnType<typeof build>) {
     if(end-start>budget)continue
     budget-=end-start
     stations.push({...pack(mesh,cm,start*3,end*3),Layer:kind,MaterialKey:kind,OwnerId:id})
+  }
+  // Provide the preview palm as an overridable fallback. Preserve the existing
+  // importer budget and use native tree instances for any remaining plants.
+  const matrix=new Matrix4()
+  for(const child of world.root.children){
+    const mesh=child as InstancedMesh
+    if(child.name!=='forest'||!mesh.isInstancedMesh)continue
+    const owners=world.ownership.get(mesh)
+    const count=mesh.geometry.getAttribute('position').count
+    if(!owners||count/3>budget)continue
+    for(const {entity,end} of owners){
+      if(entity.kind!=='tree'||!entity.palm||!entity.id)continue
+      if(count/3>budget)break
+      mesh.getMatrixAt(end-1,matrix)
+      stations.push({...pack(mesh,cm,0,count,matrix),Layer:'palm',MaterialKey:'forest',OwnerId:entity.id})
+      budget-=count/3
+    }
   }
   return {
     Format: 'levelbox-ue-1',

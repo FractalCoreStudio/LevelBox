@@ -1,6 +1,6 @@
 import type { Knot } from './model'
 import { ring } from './curves'
-import { cubic, lever } from './planning'
+import { cubic, lever, knots } from './planning'
 import type { Grip } from './view'
 import { type Point, type Route, type Entity, type Project, height, samplePath, clamp } from './model'
 import { roadProfile, type Track } from './network'
@@ -17,6 +17,7 @@ export class Survey {
   islandHits: XY[] = []
   island?: { outline: Point[]; ready: boolean; k?: Knot[]; active: number; section?: number; hover?: number }
   tunnel?: Route
+  tunnelActive = () => 0
   private hits: { r: Route; a: XY; b: XY }[] = []
   pick(x: number, y: number) {
     let best = 10,
@@ -64,7 +65,7 @@ export class Survey {
       const accent = !ok ? '#ff8b79' : '#62edff'
       const t = active ? roadProfile(m, r) : tracks.get(r)!
       const line = t.map((p) => project(p, p.y))
-      if (line.length > 1 && (this.xray || live)) {
+      if (line.length > 1 && (this.xray || active)) {
         ctx.beginPath()
         line.forEach(([x, y], i) => {
           if (i) ctx.lineTo(x, y)
@@ -74,6 +75,46 @@ export class Survey {
         stroke('#071d2add', active ? 10 : 7)
         stroke(accent, active ? 6 : 4)
         stroke('#0b4253', active ? 3 : 2, [7, 6])
+      }
+      const anchors=knots(r)
+      if(active && (anchors.length>1 || anchors[0]?.outgoing)){
+        // The sampled tunnel profile contains the source anchors in order.
+        // Walk it once instead of performing a closest-segment search per grip.
+        let j=0
+        const levels=anchors.map((p,i)=>{
+          if(!i)return t[0].y
+          if(i===anchors.length-1)return t.at(-1)!.y
+          while(j+1<t.length && Math.hypot(p.x-t[j].x,p.z-t[j].z)>.005)j++
+          return t[j].y
+        })
+        const focus=clamp(this.tunnelActive(),0,anchors.length-1)
+        for(let i=0;i<anchors.length;i++){
+          const anchor=anchors[i], y0=levels[i], [x,y]=project(anchor,y0)
+          if(!live && i<anchors.length-1){
+            const mid=cubic(anchors,i,.5,r.smooth)
+            const [mx,my]=project(mid,(y0+levels[i+1])*.5)
+            const [ex,ey]=project(anchors[i+1],levels[i+1])
+            if(Math.min(Math.hypot(mx-x,my-y),Math.hypot(mx-ex,my-ey))>19){
+              dot([mx,my],6,'#a8f4ff')
+              ctx.beginPath();ctx.moveTo(mx-3,my);ctx.lineTo(mx+3,my);ctx.moveTo(mx,my-3);ctx.lineTo(mx,my+3)
+              stroke('#123744',1.5)
+              grips.push({kind:'plus',i,p:mid,x:mx,y:my+top})
+            }
+          }
+          if(i===focus)for(const side of ['incoming','outgoing'] as const){
+            if(side==='incoming'?!i:i===anchors.length-1&&(!live||!anchor.outgoing))continue
+            const p=lever(anchors,i,side,r.smooth), [hx,hy]=project(p,y0)
+            if(Math.hypot(hx-x,hy-y)<13)continue
+            ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(hx,hy)
+            stroke('#153349',3);stroke('#80d8ff',1.5)
+            dot([hx,hy],5,'#80d8ff')
+            if(!live)grips.push({kind:side,i,p,x:hx,y:hy+top})
+          }
+          if(i && i<anchors.length-1){
+            dot([x,y],i===focus?7:5,i===focus?'#b7f66a':'white')
+            if(!live)grips.push({kind:'anchor',i,p:anchor,x,y:y+top})
+          }
+        }
       }
       for (const i of line.length === 1 ? [0] : [0, line.length - 1]) {
         const [x, y] = line[i]
@@ -87,8 +128,8 @@ export class Survey {
         ctx.font = 'bold 12px Inter, sans-serif'
         ctx.fillStyle = '#061d2a'
         ctx.fillText(i ? 'B' : 'A', x, y + 0.6)
-        const index = i ? r.points.length - 1 : 0
-        if (!live) grips.push({ kind: 'anchor', i: index, p: r.points[index], x, y: y + top })
+        const index = i ? anchors.length - 1 : 0
+        if (!live) grips.push({ kind: 'anchor', i: index, p: anchors[index], x, y: y + top })
       }
     }
     if (roads && this.xray)

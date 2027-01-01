@@ -11,8 +11,8 @@ import { pickRiver, bankNormal } from './rivers'
 import { Crowd } from './crowd'
 import { RailSignals, services, stationName, type Train } from './railway'
 import { railcar, stationFloor } from './geometry'
-import {taxi as streetCar} from './fleet'
-import { Driver } from './flow'
+import { StreetFleet } from './street-fleet'
+import { surfaceBelow } from './walk-surface'
 import { styleWorld, type Look } from './display'
 import { roadProfile, type Junction } from './network'
 import { knots, routeType, cubic, lever, footprint, isBuilding } from './planning'
@@ -21,7 +21,9 @@ import * as T from 'three'
 import { layerOf,build, roofProfile, sharedTreeGeometry, type Layer, type Track } from './geometry'
 import { type Project, type Entity, type Point, clamp, height, lerp, dist } from './model'
 
+import {inland} from './beach'
 export type Grip = {
+  beachSide?:'width'|'shelf'
   i: number
   kind: 'anchor' | 'incoming' | 'outgoing' | 'plus' | 'width'
   normal?: Point
@@ -52,7 +54,8 @@ export class View {
   grid = new T.GridHelper(18000, 360, 0x646e79, 0x646e79)
   world: ReturnType<typeof build>
   guides = document.createElement('canvas')
-  cars = new T.Group()
+  readonly streetFleet = new StreetFleet()
+  cars = this.streetFleet.root
   hidden = new Set<Layer>()
   azimuth = 0.5
   tilt = 0.67
@@ -76,7 +79,6 @@ export class View {
   updateHUD = () => {}
   private lamp = new T.DirectionalLight(0xfff3dc, 2.21)
   private pending = false
-  private animated: { car: T.Group; driver: Driver }[] = []
   survey = new Survey()
   crossingMode=false
   intersections:(CrossingGrip & {x:number;yScreen:number})[]=[]
@@ -213,17 +215,12 @@ export class View {
   }
   groundAt(x: number, z: number, from = 2000) {
     // Downward cast against walkable surfaces only. Avoid teleporting to a deck overhead.
-    const ray = new T.Raycaster(new T.Vector3(x, from, z), new T.Vector3(0, -1, 0))
-    const hits = ray.intersectObjects(
-      this.world.root.children.filter((o) => o.visible && ['road','harbor', 'paths', 'rail'].includes(o.name)),
-      false,
-    )
     const floor=stationFloor(this.world.stations,{x,z},from-1700/this.project.settings.size)
-    return floor??Math.max(height(this.world.graded, x, z), hits[0]?.point.y ?? -100)
+    return floor??Math.max(height(this.world.graded, x, z), surfaceBelow(this.world.root.children,x,z,from))
   }
   walk(p?: Point, alt?: number) {
     this.walking = !!p
-    if(!p){this.drive.leave();if(this.mobility)this.mobility.riding=undefined}
+    if(!p){this.drive.leave();if(this.mobility){this.mobility.riding?.shuttle.leave();this.mobility.riding=undefined}}
     this.held.clear()
     if (p) {
       this.aim = this.plan ? 0 : this.azimuth
@@ -268,7 +265,9 @@ export class View {
     )
       return
     const y = (deck ?? this.groundAt(x, z, p.y)) + 1.7 * unit
-    if (y < unit * 1.68 || Math.abs(y - p.y) > unit * 1.4) return
+    if ((deck === undefined && y < unit * 1.68) || Math.abs(y - p.y) > unit * 1.4) return
+    const motion=this.mobility?.motion
+    if(motion&&!motion.traverse(motion.player,{x:p.x,y:p.y-1.7*unit,z:p.z,angle:0},{x,y:y-1.7*unit,z,angle:0},.29*unit,.29*unit))return
     p.set(x, y, z)
   }
   constructor(
@@ -329,10 +328,9 @@ export class View {
     this.visibility()
     this.crowd.refresh()
     this.simReady=false
-    this.animated=[]
     this.trains=[]
     if(this.mobility){this.scene.remove(this.mobility.root);free(this.mobility.root);this.mobility=undefined}
-    free(this.cars)
+    this.streetFleet.reset()
     free(this.rollingStock)
     this.crossings=this.world.junctions.filter(j=>j.kind==='crossing')
     if (this.running) this.traffic(true)
@@ -413,14 +411,17 @@ export class View {
   magnify(factor: number, x?: number, y?: number) {
     const old = this.zoom
     this.zoom = clamp(this.zoom * factor, 0.48, 380)
-    this.position()
-    if (x !== undefined && y !== undefined) {
-      const c = this.camera
-      this.pan(
-        (x + c.left * this.scale) * (1 - this.zoom / old),
-        (y - this.canvas.getBoundingClientRect().top - c.top * this.scale) * (1 - this.zoom / old),
-      )
+    if (x === undefined || y === undefined) {
+      this.position()
+      return
     }
+    // Pan once in old-scale pixels. The viewport centre is invariant under
+    // zoom. This avoids drawing every guide at an intermediate camera pose.
+    const c = this.camera, shift = old / this.zoom - 1, rect = this.canvas.getBoundingClientRect()
+    this.pan(
+      (x - rect.left + c.left * this.scale) * shift,
+      (y - rect.top - c.top * this.scale) * shift,
+    )
   }
   pick(x: number, y: number, objects = false) {
     const rect = this.canvas.getBoundingClientRect()
@@ -704,8 +705,8 @@ export class View {
           else ctx.moveTo(...a)
         })
       } else if(object.shape){
-        line(object.points,object.shape!=='ridge')
-        if(object.shape!=='ridge'){ctx.fillStyle=object.shape==='clearing'?'#ffbf6a40':'#baff5935';ctx.fill()}
+        line(object.points,object.shape!=='ridge'&&object.shape!=='beach')
+        if(object.shape!=='ridge'&&object.shape!=='beach'){ctx.fillStyle=object.shape==='clearing'?'#ffbf6a40':'#baff5935';ctx.fill()}
       } else if (object.kind === 'foot' || object.kind === 'bike') {
         guideTrack=pathProfile(this.project, object).profile
         guideTrack.forEach((v, i) => {
@@ -920,7 +921,7 @@ export class View {
         k.forEach((v, i) => dot(v, i, 'anchor'))
         return
       }
-      const closed=object.shape&&object.shape!=='ridge'
+      const closed=object.shape&&object.shape!=='ridge'&&object.shape!=='beach'
       const controls=closed?ring(k):k,offset=closed?1:0
       k.forEach((v, i) => {
         if (!closed && i === k.length - 1) return
@@ -940,6 +941,23 @@ export class View {
         ctx.stroke()
         ctx.setLineDash([])
         dot(p, i, side)
+      }
+      if(object.shape==='beach'){
+        const v=k[i],n=inland(this.project,v),a=pixel(v),top=this.canvas.getBoundingClientRect().top
+        for(const side of ['width','shelf'] as const){
+          const sign=side==='width'?1:-1,normal={x:n.x*sign,z:n.z*sign},width=v[side]!
+          const b=pixel({x:v.x+normal.x*width,z:v.z+normal.z*width})
+          const dx=b[0]-a[0],dy=b[1]-a[1],f=Math.max(1,24/Math.max(.01,Math.hypot(dx,dy)))
+          const x=a[0]+dx*f,y=a[1]+dy*f,color=sign>0?'#ffcd68':'#5bebff'
+          ctx.save();ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(x,y)
+          ctx.lineWidth=4;ctx.strokeStyle='#122739';ctx.stroke()
+          ctx.lineWidth=2;ctx.strokeStyle=color;ctx.stroke()
+          ctx.fillStyle=color;ctx.fillRect(x-6,y-6,12,12);ctx.strokeStyle='#122739';ctx.strokeRect(x-6,y-6,12,12)
+          ctx.font='600 12px Inter, sans-serif';ctx.textAlign='center'
+          ctx.fillStyle='#122739';ctx.beginPath();const labelY=y+(dy>=0?11:-31);ctx.roundRect(x-24,labelY,48,20,5);ctx.fill()
+          ctx.fillStyle=color;ctx.fillText(Math.round(width*this.project.settings.size/1000)+' m',x,labelY+14);ctx.restore()
+          this.grips.push({kind:'width',beachSide:side,normal,width,i,p:v,x,y:y+top})
+        }
       }
       if (object.kind === 'river') {
         const top = this.canvas.getBoundingClientRect().top
@@ -1108,9 +1126,9 @@ export class View {
         const d=((cars.length-1)/2-i)*train.pitch
         const a=train.sample(d-train.pitch*.31), b=train.sample(d+train.pitch*.31)
         const p=train.sample(d)
-        car.position.set((a.x+b.x)/2,Math.max(p.y,(a.y+b.y)/2)+.35,(a.z+b.z)/2)
+        car.position.set((a.x+b.x)/2,Math.max(p.y,(a.y+b.y)/2)+p.railTop,(a.z+b.z)/2)
         car.rotation.set(0,-Math.atan2(b.z-a.z,b.x-a.x),Math.atan2(b.y-a.y,dist(a,b)),'YXZ')
-        car.scale.set(train.pitch/16,train.width/4.5,train.width/4.5)
+        car.scale.set(train.pitch/16,train.height/4.62,train.width/4.5)
       }
     }
     if(this.followTrain && !this.walking && this.rollingStock.visible && this.trains.length) {
@@ -1129,32 +1147,14 @@ export class View {
       this.signals=new RailSignals(this.world.junctions,this.project.settings.size/1000)
       this.trains=services(this.project,this.world.tracks,this.world.junctions).map((train,i)=>{
         const cars=Array.from({length:train.count},(_,j)=>railcar(j===0,j===train.count-1,
-          [0xe3472f,0x039da8,0x3761c6,0xe59227][i%4]))
+          [0xe3472f,0x039da8,0x3761c6,0xe59227][i%4],train.wheelOffset))
         this.rollingStock.add(...cars)
         return {train,cars}
       })
       if(this.trainIndex>=this.trains.length)this.trainIndex=0
       if(!this.trains.length)this.followTrain=false
       this.moveTrains(0)
-      const cars=[0xd24d38,0xfefefa,0x697586,0x41b8e3].map(color=>streetCar(color))
-      for (const [r, track] of this.world.tracks) {
-        if (r.kind !== 'road' || track.length < 2) continue
-        const length = track.at(-1)!.length
-        for (
-          let i = 0;
-          i < Math.max(2, r.lanes ?? 2, (length / 124) * Math.max(1, (r.lanes ?? 2) / 2));
-          i++
-        ) {
-          const car = new T.Group()
-          car.add(cars[this.animated.length%4].clone())
-          this.cars.add(car)
-          car.scale.setScalar(Math.min(1000/this.project.settings.size,r.w/((r.lanes??2)*2.1)))
-          this.animated.push({
-            car,
-            driver: new Driver(r, this.world.tracks, this.world.junctions, this.animated.length + 1, i),
-          })
-        }
-      }
+      this.streetFleet.setup(this.world.tracks,this.world.junctions,1000/this.project.settings.size)
     }
     this.trainHUD()
     this.drawGuides()
@@ -1174,24 +1174,9 @@ export class View {
           this.trainHUD()
         }
         const blocked=this.crossings.filter(j=>this.trains.some(({train})=>
-          train.approach(j)<train.half+j.radius+train.speed*1500/this.project.settings.size))
+          train.approach(j)<train.half+j.radius+train.speed*2700/this.project.settings.size))
         this.mobility?.tick(dt,blocked)
-        for (const { car, driver } of this.animated) {
-          const lead=driver.lane()
-          const queued=this.mobility?.services.some(({model})=>{
-            const dx=model.position.x-lead.x,dz=model.position.z-lead.z
-            const gap=dx*Math.cos(lead.angle)+dz*Math.sin(lead.angle)
-            return gap>0&&gap<9*car.scale.x&&Math.abs(lead.y-model.position.y)<1.5&&
-              Math.abs(dx*Math.sin(lead.angle)-dz*Math.cos(lead.angle))<2.1*car.scale.x
-          })
-          const wait=!driver.turn && (queued||blocked.some(j=>j.links.some(l=>{
-            const gap=(l.at-driver.at)*driver.dir
-            return l.route===driver.route && gap>=j.radius && gap<j.radius+6
-          })))
-          const p = wait ? driver.lane() : driver.tick((dt * 1000) / this.project.settings.size)
-          car.position.set(p.x,p.y+.04,p.z)
-          car.rotation.y = -p.angle
-        }
+        this.streetFleet.tick((dt*1000)/this.project.settings.size,blocked,this.mobility?.services,this.mobility?.motion)
       }
       if (this.cycle) this.light((this.hour + dt * 0.4) % 24)
       if(this.walking){
@@ -1204,11 +1189,13 @@ export class View {
         const forward=Number(this.held.has('w'))-Number(this.held.has('s'))
         if(forward||across)this.pan(across*speed,forward*speed*(this.plan?1:Math.sin(this.tilt)))
       }
-      if (this.cycle || this.running || this.walking) this.draw()
+      if (this.cycle || this.running || this.walking || this.held.size) this.draw()
       this.fitShadows()
       this.crowd.tick(dt)
       this.glow.update(this.hidden,this.scale)
-      this.renderer.render(this.scene, this.walking ? this.eye : this.camera)
+      const camera = this.walking ? this.eye : this.camera
+      this.streetFleet.prepare(camera)
+      this.renderer.render(this.scene,camera)
     })
   }
 }

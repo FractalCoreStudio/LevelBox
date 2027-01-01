@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { type Project, type Route, clamp } from './model'
+import {beachCells} from './beach'
+import { type Project, type Route, clamp,boundsOf,STEP } from './model'
 import type { build } from './geometry'
 export type Look = 'land' | 'white' | 'contour' | 'heat' | 'shaded'
 const cache = new Map<string, Promise<T.Texture>>()
@@ -111,6 +112,13 @@ export function styleWorld(
       for(let i=start;i<color.count;i++)data.set([.65,.63,.57],i*3)
       g.setAttribute('color',new T.BufferAttribute(data,3))
     }
+    if(terrain && look==='contour' && !mesh.geometry.hasAttribute('lbSand')){
+      const pos=mesh.geometry.getAttribute('position'),mask=new Float32Array(pos.count)
+      const grid=new Float32Array(m.heights.length),{nx,min,north}=boundsOf(m)
+      for(const r of m.shapes??[])if(r.shape==='beach')beachCells(m,r,(i,f)=>grid[i]=Math.max(grid[i],f))
+      for(let i=0;i<pos.count;i++)mask[i]=grid[Math.round((pos.getZ(i)-north)/STEP)*(nx+1)+Math.round((pos.getX(i)-min)/STEP)]||0
+      mesh.geometry.setAttribute('lbSand',new T.BufferAttribute(mask,1))
+    }
     mat.vertexColors = useLotColors || (look==='shaded' && !(mesh instanceof T.InstancedMesh) && !terrain && !water) || (look!=='shaded' && mesh.name==='rail') || look === 'land' || (look === 'contour' && (road || mesh.name==='paths' || mesh.name==='harbor')) || (look === 'heat' && road)
     mat.color.setHex(
       mat.vertexColors
@@ -201,7 +209,9 @@ export function styleWorld(
         float coverage=1.-smoothstep(.065,.42,length(fwidth(st)));
         float grain=lb_noise(st*37.)*.73+lb_noise(st*3.)*.27;
         diffuseColor.rgb*=1.+coverage*(grain-.5)*.125;`
-      if (look === 'contour' && terrain)
+      if (look === 'contour' && terrain){
+        shader.vertexShader='attribute float lbSand; varying float lb_sand;\n'+shader.vertexShader.replace('lb_coord=position;','lb_coord=position; lb_sand=lbSand;')
+        shader.fragmentShader='varying float lb_sand;\n'+shader.fragmentShader
         body = `
        float ht=lb_coord.y*${m.settings.size / 10000};
        float distLine=abs(fract(ht+.5)-.5);
@@ -209,7 +219,9 @@ export function styleWorld(
        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.69,.49,.3),smoothstep(20.,195.,lb_coord.y));
        float beach=(1.-smoothstep(2.6,5.6,lb_coord.y))*smoothstep(-.4,.15,lb_coord.y)*smoothstep(.76,.97,abs(normalize(cross(dFdx(lb_coord),dFdy(lb_coord))).y));
        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.92,.74,.43),beach);
+       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.98,.67,.29),lb_sand*.87);
        diffuseColor.rgb*=1.-edge*.56;`
+      }
       if (look === 'land' && terrain)
         body = `
       vec2 uv=lb_coord.xz+lb_coord.y*vec2(.21,.56);

@@ -3,6 +3,8 @@ import * as T from 'three'
 import {DrivingSurface,RoadVehicle} from '../src/driving'
 import {generate,initial,type Route} from '../src/model'
 import {build} from '../src/geometry'
+import {Motion,hull} from '../src/motion'
+import {Drive} from '../src/rides'
 import type {View} from '../src/view'
 
 const map=generate({...initial,land:'flat',size:1000,town:false,density:0})
@@ -67,4 +69,53 @@ for(const bike of [true,false]){
   assert(bore.position.z<218&&bore.position.z>210&&bore.speed===0,'tunnel wall')
   bore.dispose()
 }
-console.log('OK: car and bike, both turns, brake, reverse, grade, bridge deck and underpass, building, tunnel wall, scene cleanup')
+
+// Use a minimal viewport for the real mode transitions (including camera offsets).
+Object.assign(globalThis,{document:{querySelector:()=>null,getElementById:()=>null}})
+const drive=new Drive()
+Object.assign(v,{plan:true,walk:(p:{x:number;z:number},alt:number)=>{
+  v.walking=true
+  v.aim=0
+  v.held.clear()
+  v.eye.position.set(p.x,alt+1.7,p.z)
+}})
+const motion=new Motion(1)
+Object.assign(v,{mobility:{motion}})
+for (const mode of ['car','bike'] as const) {
+  motion.clear()
+  motion.put(hull({}, {x:-10,z:0,y:road.y,angle:0},.32,.32,'walker'))
+  assert.equal(drive.enter(v,mode,{x:-20,z:0},road.y),'')
+  assert.equal(drive.playerPose()!.bike,mode==='bike')
+  v.held.add('w')
+  for(let n=0;n<200;n++)drive.tick(v,.05)
+  const pose=drive.playerPose()!
+  const gap=-10-pose.x
+  assert(gap>(mode==='bike'?1.26:2.53)&&gap<2.8,'stop before pedestrian with correct hull length')
+  assert.equal(drive.speed,0)
+  assert.equal(drive.switchMode(v,'walk'),'')
+  assert.equal(v.scene.children.length,0)
+  assert.equal(drive.playerPose(),undefined)
+  assert.equal(v.eye.position.x,pose.x,'camera offset does not move player on exit')
+}
+
+const sea=generate({...initial,land:'flat',size:1000,town:false,density:0})
+sea.heights.fill(-16)
+sea.objects=[]
+sea.routes=[{kind:'pier',w:6,points:[{x:-90,z:0},{x:90,z:0}]} as Route]
+v.world=build(sea)
+v.project=sea
+assert(drive.enter(v,'ship',{x:0,z:0},0),'cannot spawn on pier')
+assert.equal(v.scene.children.length,0)
+assert.equal(drive.enter(v,'ship',{x:0,z:40},0),'')
+const boat=v.scene.children[0]
+assert(boat&&v.eye.position.z<boat.position.z,'foredeck viewpoint')
+v.held.add('w')
+for(let n=0;n<200;n++)drive.tick(v,.05)
+assert(boat.position.z>5&&boat.position.z<30,'stop before pier')
+assert.equal(drive.speed,0)
+v.held=new Set(['s','d'])
+for(let n=0;n<20;n++)drive.tick(v,.05)
+assert(drive.speed<0&&v.aim<0,'reverse and steer away')
+drive.leave()
+assert.equal(v.scene.children.length,0)
+console.log('OK: car and bike, turning, braking, reverse, grade, bridge, underpass, building, tunnel, pedestrians, mode switches, ship and pier')

@@ -1,4 +1,4 @@
-import { crops, meadows, isPlot } from './model'
+import { busTarget, crops, meadows, isPlot } from './model'
 import {addLights} from './fixtures'
 import { boundsOf } from './model'
 import { jobs } from './people'
@@ -76,7 +76,7 @@ export function readProject(text: string): Project {
           (o.cover===undefined || valid(o.cover,0,100)) &&
           (o.rowGap===undefined || valid(o.rowGap,2,12)) &&
           valid(o.angle, -50, 50) &&
-          valid(o.style, 0, 1) &&
+          (o.palm===undefined||o.kind==='tree'&&typeof o.palm==='boolean')&&valid(o.style, 0, 1) &&
           (o.offset === undefined || valid(o.offset, -500, 500)) &&
           [
             'house',
@@ -145,14 +145,20 @@ export function readProject(text: string): Project {
     if(!valid(s.datum??12,3,80)||!valid(s.coastWidth??52,4,150)||!valid(s.cliffs??18,0,100))throw Error()
     if(p.maskedTrees&&(!Array.isArray(p.maskedTrees)||p.maskedTrees.length>15000||p.maskedTrees.some(o=>o.kind!=='tree'||(o.zone!==undefined&&!id(o.zone))||!point(o)||!valid(o.w,.1,100)||!valid(o.d,.1,100)||!valid(o.h,.1,200)||!Number.isFinite(o.style)||!Number.isFinite(o.angle))))throw Error()
     if(p.shapes&&(!Array.isArray(p.shapes)||p.shapes.length>120||!p.shapes.every(r=>
-      r.id&&id(r.id)&&r.kind==='foot'&&['ridge','park','court','pond','district','woods','grassland','clearing'].includes(r.shape??'')&&
-      valid(r.w,1,350)&&valid(r.rise??70,0,460)&&valid(r.cover??75,0,100)&&
+      r.id&&id(r.id)&&r.kind==='foot'&&['beach','ridge','park','court','pond','district','woods','grassland','clearing'].includes(r.shape??'')&&
+      (r.palms===undefined||r.shape==='beach'&&typeof r.palms==='boolean')&&valid(r.w,1,350)&&valid(r.rise??70,0,460)&&valid(r.cover??75,0,100)&&
       Array.isArray(r.points)&&r.points.length>=2&&r.points.length<=66000&&r.points.every(point)&&
-      Array.isArray(r.knots)&&r.knots.length>=(r.shape==='ridge'?2:3)&&r.knots.length<=512&&r.knots.every(k=>point(k)&&valid(k.peak??0,0,460)&&
+      Array.isArray(r.knots)&&r.knots.length>=(r.shape==='ridge'||r.shape==='beach'?2:3)&&r.knots.length<=512&&(r.shape!=='beach'||[...r.knots,...r.points].every(p=>valid(p.width??0,.1,180)&&valid(p.shelf??0,.1,180)&&valid(p.drop??0,.01,35)))&&r.knots.every(k=>point(k)&&valid(k.peak??0,0,460)&&
         [k.incoming,k.outgoing].every(v=>v===undefined||valid(v.x,-1000,1000)&&valid(v.z,-1000,1000))))))throw Error()
     if(p.landDelta&&(!Array.isArray(p.landDelta)||p.landDelta.length>p.heights.length||p.landDelta.some(([i,d])=>
       !Number.isInteger(i)||i<0||i>=p.heights.length||!valid(d,-427,427))))throw Error()
     const label = (s: string) => typeof s === 'string' && s.length <= 60
+    if(p.busLines!==undefined){
+      const ids=new Set(p.objects.filter(busTarget).map(o=>o.id))
+      if(!Array.isArray(p.busLines)||p.busLines.length>8||new Set(p.busLines.map(l=>l.id)).size!==p.busLines.length||
+        !p.busLines.every(l=>id(l.id)&&label(l.name)&&l.name.trim()&&(l.enabled===undefined||typeof l.enabled==='boolean')&&
+         Array.isArray(l.stops)&&l.stops.length>=2&&l.stops.length<=40&&new Set(l.stops).size===l.stops.length&&l.stops.every(k=>id(k)&&ids.has(k))))throw Error()
+    }
     const ids = new Set<string>()
     for (const entity of [...p.routes, ...p.objects,...p.shapes??[]]) {
       if (entity.id) {
@@ -210,7 +216,7 @@ export function readProject(text: string): Project {
       }
       for (const t of cleared)
         if (t.kind !== 'tree' || 'points' in t || !point(t) || !width(t) ||
-            !valid(t.h, 1, 200) || !valid(t.d, 1, 100) || !valid(t.angle, -50, 50) ||
+            !valid(t.h, 1, 200) || !valid(t.d, .1, 100) || !valid(t.angle, -50, 50) ||
             !Number.isFinite(t.style) || (t.id !== undefined && !id(t.id))) throw Error()
     }
     const recipes = (p.islands ?? []).map(layer => layer.recipe)
@@ -220,7 +226,7 @@ export function readProject(text: string): Project {
         !Number.isInteger(o.seed) ||
         !valid(o.seed, 0, 999999) ||
         !valid(o.variation, 0, 100) ||
-        !valid(o.trees, 0, 100) ||
+        !valid(o.trees, 0, 100) || (o.foliage!==undefined&&!['palm','mixed'].includes(o.foliage)) ||
         !valid(o.peak, 5, 180) ||
         !valid(o.beach, 4, 50) ||
         !Array.isArray(o.outline) ||

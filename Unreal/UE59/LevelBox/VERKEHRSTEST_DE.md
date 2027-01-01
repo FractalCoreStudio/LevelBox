@@ -16,10 +16,11 @@ Für den Offline-Test öffnet `LevelBox/Web/LevelBox-Verkehrstest.html` dieselbe
 | Situation | Bedienung |
 | --- | --- |
 | Zu Fuß | WASD, Shift zum Sprinten, ziehen zum Umschauen. Bei laufender Simulation am wartenden Bus E zum Einsteigen drücken. |
-| Bus | Mit WASD im Gang bewegen. H meldet den Haltewunsch an und verlängert die nächste Haltezeit um vier Sekunden. E steigt während des Halts aus. Der Bus bedient alle planmäßigen Halte. |
+| Bus | Mit WASD im Gang bewegen. F setzt dich hin oder lässt dich aufstehen. Die Türen öffnen und schließen automatisch. H meldet den Haltewunsch an und verlängert die nächste Haltezeit um vier Sekunden. E steigt während des Halts aus. Der Bus bedient alle planmäßigen Halte. |
 | Taxi | Im Personenmenü Taxi wählen, dann die Linie anklicken. Mit E an einem Halt aussteigen. |
 | Auto und Fahrrad | Während der Fahrt mit 1, 2 und 3 zwischen Gehen, Fahrrad und Auto wechseln. W und S geben Gas oder bremsen bis zur Rückwärtsfahrt. A und D lenken. Leertaste bremst. R richtet den Blick aus. |
-| Frei fliegen | WASD bewegt horizontal, Q und E ändern die Höhe. |
+| Schiff | Im Personenmenü **Schiff** wählen und auf freie Wasserfläche klicken. Mit W und S die Fahrt regeln, mit A und D steuern. |
+| Frei fliegen | WASD bewegt horizontal, auch bei gedrückter rechter Maustaste. Q und E ändern die Höhe. |
 | Zur Karte | Esc verlässt die Testperspektive. |
 
 ## Kurven und Endpunkte
@@ -36,4 +37,15 @@ Für den Offline-Test öffnet `LevelBox/Web/LevelBox-Verkehrstest.html` dieselbe
 - Auf einer längeren Straße ohne zwei geeignete Haltestellen ergänzt die Simulation temporäre Testhalte. Diese verändern die Projektdatei nicht. Die Linien nutzen verbundene Straßen. Für ein absichtlich geteiltes Netz gibt es getrennte Linien.
 - Im Gehwegwerkzeug **Geländer** auf links, rechts oder beidseitig stellen. Die Richtung folgt der Zeichenrichtung. Shift sperrt Anker und Tangenten in Schritten von 45 Grad.
 - Für Radwege **Hindernisse umfahren** einschalten. Die automatische Variante plant zwischen Klickpunkten. Gezogene Béziergriffe geben die Kurve manuell vor.
-- Eine Buslinie ist eine automatisch geplante Hin- und Rückfahrt. Das Taxi fährt zwischen Halten. Schiffe nutzen freie gerade Wasserabschnitte. Komplexe Fahrpläne, Taxibestellungen, Hafenmanöver und vollständige Kollisionsvermeidung sind nicht enthalten.
+- Im Personenmenü **Buslinien** öffnen. Eine Linie benennen und die Halte für die Hinfahrt in der gewünschten Reihenfolge hinzufügen. Neben gesetzten Bushalten sind auch Bahnhöfe und Konbinis verfügbar. Die Pfeile verschieben einen Halt. **Richtung tauschen** kehrt die Reihenfolge um. Die Rückfahrt entsteht automatisch. **Linien übernehmen** prüft die Verbindung vor dem Speichern. Lösche alle eigenen Linien und übernimm die Automatik, um zum Ausgangsverhalten zurückzukehren.
+- Straßen- oder Gleisenden lassen sich mit **Tunnel → Bézier** verbinden. Wähle den passenden Innenraum und aktiviere die automatische Verbindung. Setze die Portale am Ende einer passenden Strecke und ziehe dazwischen die Kurvengriffe.
+
+## Küsten und Detailmodus
+
+- Unter **Gewässer → Strand** den Modus **Bézier** oder **Pinsel** wählen. An der Küste mindestens zwei Anker setzen und mit Enter übernehmen. Später einen Punkt auswählen. Der gelbe Griff steuert die Breite an Land, der blaue die Flachwasserzone. **Wassertiefe** verändert den Meeresboden. Mit **Profil auf alle Punkte anwenden** erhält der ganze Verlauf dieselben Maße.
+- **Palmen am Strand** verteilt Palmen entlang der Kurve. Für einzelne Bäume unter **Baumarten** die Palmen wählen. Bei neuen Inseln ist **Bewuchs → Palmen** voreingestellt. Beim Unreal-Export ist der Slot `palm` austauschbar. Wenn das Dreieckslimit für weitere Palmen erreicht ist, greift das Standard-Baummodell.
+- **Detailmodus** neben dem Kartennamen öffnet den lokalen Editor. Einen Bereich wählen, ein Geschäft einrichten, Ausstattung platzieren und die Stationen einer Quest ordnen. Für einen Verkäufer braucht es ein erreichbares Wohnhaus. Das Werkzeug meldet fehlende Zugänge.
+
+## Grenzen dieser Testversion
+
+Die Simulation verwendet vereinfachte Kollisionen und Bremswege. Bei großen Karten begrenzt das Höhenraster, wie schmal ein sichtbarer Strand sein kann. Die Schifffahrt berücksichtigt Ufer, Inseln, Stege und Tiefgang. Brücken gelten vorsichtshalber als gesperrt. Schiffe weichen einander noch nicht dynamisch aus. Es gibt keine Fahrplantakte, Taxibestellungen oder Hafenmanöver. Der Detailmodus prüft Orte und Laufwege. Ein vollständiges Questskript für das fertige Spiel entsteht daraus noch nicht.

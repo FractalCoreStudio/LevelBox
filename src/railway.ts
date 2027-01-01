@@ -41,6 +41,73 @@ export type RailJoin = {
 }
 const carriesRail=(r:Route)=>r.kind==='rail'||(r.kind==='tunnel'&&r.interior==='rail')
 export const railCount=(r:Route)=>r.kind==='tunnel'?boreRailSpan(r).count:r.tracks??1
+// The route stores the ballast width. Its lane centres stay fixed, even on legacy maps.
+// The 1.435 m gauge is the distance between inner faces, not rail centrelines.
+export function railDimensions(r:Route,scale:number){
+  const pitch=r.kind==='tunnel'?boreRailSpan(r).pitch:r.w/railCount(r)
+  const unit=Math.min(1/scale,pitch/1.76)
+  return {
+    head:.07*unit, offset:(1.435+.07)*.5*unit,
+    tieLength:Math.min(2.6/scale,pitch*.94), tieWidth:.26/scale, tieSpacing:.62/scale,
+    carWidth:Math.min(3/scale,pitch*.9)
+  }
+}
+// Work on the derived profile only. Junction elevations and portal endpoints
+// have already been resolved. Make every boarding edge level and blend the
+// approaches back into the existing grades before the next fixed point.
+export function levelPlatforms(m:Project,tracks:Map<Route,Track>,nodes:Junction[]){
+  for(const [r,t] of tracks){
+    if(r.kind!=='rail'||!r.id||t.length<2)continue
+    const len=t.at(-1)!.length
+    const seen=new Set<Item>()
+    const platformsHere=platforms(m,r).flatMap(({o,f})=>{
+      if(seen.has(o))return []
+      seen.add(o)
+      const center=f*len
+      const half=(r.id===o.attached?o.w:platformBerth(r,len,o).width)/2+.05
+      return [{start:Math.max(0,center-half),end:Math.min(len,center+half),y:atDistance(t,center).y}]
+    })
+    if(!platformsHere.length)continue
+    const limits=nodes.flatMap(node=>node.links.filter(l=>l.route===r)
+      .map(l=>({start:l.at-node.radius,end:l.at+node.radius})))
+    for(const [i,section] of platformsHere.entries()){
+      const {start,end}=section
+      let left=platformsHere[i-1]?.end??0,right=platformsHere[i+1]?.start??len
+      for(const q of limits){
+        if(q.end<=start)left=Math.max(left,q.end)
+        if(q.start>=end)right=Math.min(right,q.start)
+      }
+      if(limits.some(q=>q.start<end&&q.end>start))continue
+      // Include the exact limits in the mesh so interpolation cannot lift
+      // the last segment of the platform towards the adjoining slope.
+      for(const at of [start,end]){
+        const i=t.findIndex(p=>p.length>=at)
+        if(i>0&&Math.min(t[i].length-at,at-t[i-1].length)>.001)t.splice(i,0,atDistance(t,at))
+      }
+      const ease=(v:number)=>{const u=clamp(v);return u*u*(3-2*u)}
+      const reach=clamp((end-start)*1.25,22,82)
+      for(const p of t){
+        const d=p.length
+        if(d<left||d>right)continue
+        const weight=d<start?ease((start-d)/Math.min(reach,start-left)):
+          d>end?ease((d-end)/Math.min(reach,right-end)):0
+        p.y=section.y+(p.y-section.y)*weight
+      }
+    }
+  }
+}
+export function railCrossings(r:Route,nodes:Junction[]){
+  return nodes.flatMap(j=>{
+    const link=j.kind==='crossing'&&j.links.find(l=>l.route===r)
+    return link?[{at:link.at,radius:j.radius}]:[]
+  })
+}
+export function railHeadHeight(crossings:ReturnType<typeof railCrossings>,at:number,scale:number){
+  let k=1
+  for(const c of crossings)k=Math.min(k,clamp((Math.abs(c.at-at)-c.radius)*scale/5))
+  // The crossing's embedded metal insert uses the same fixed deck lift as the road.
+  return .045+(.23/scale-.045)*k
+}
 export function laneOffset(r:Route,lane:number){
   if(r.kind==='tunnel'){
     const {count,pitch,center}=boreRailSpan(r)
@@ -125,6 +192,7 @@ type Stop = { o: Item; at: number }
 type Edge = {
   route: Route; track: Track; lane: number; joins: RailJoin[]; from: number; to: number
   length: number; stops: Stop[]; reverse: Edge; next: Edge[]
+  crossings:ReturnType<typeof railCrossings>
 }
 type Leg = { edge: Edge; start: number }
 const direction = (e: Edge) => Math.sign(e.to-e.from)
@@ -159,13 +227,14 @@ function network(m: Project, tracks: Map<Route,Track>, nodes: Junction[]) {
     }
     ends.sort((a,b)=>a.at-b.at)
     const stations = platforms(m,route)
+    const crossings=railCrossings(route,nodes)
     const count = railCount(route)
     for (let lane=0; lane<count; lane++) for (let i=1;i<ends.length;i++) {
       const a=ends[i-1], b=ends[i]
       if (b.at-a.at<.1) continue
       const stops = stations.filter(s=>s.lane===lane && (s.o.dwell??8)>0 && s.f*length>=a.at &&
           (s.f*length<b.at || i===ends.length-1)).map(s=>({o:s.o,at:s.f*length}))
-      const span = {route,track,lane,joins:joins.get(route) ?? [],length:b.at-a.at,stops}
+      const span = {route,track,lane,joins:joins.get(route) ?? [],length:b.at-a.at,stops,crossings}
       const f = {...span,from:a.at,to:b.at,next:[]} as unknown as Edge
       const r: Edge = {...span,from:b.at,to:a.at,next:[],reverse:f}
       f.reverse=r
@@ -203,6 +272,8 @@ export class Train {
   readonly count: number
   readonly half: number
   readonly width: number
+  readonly height: number
+  readonly wheelOffset: number
   speed = 0
   waiting = 0
   current?: Item
@@ -210,15 +281,18 @@ export class Train {
   constructor(first: Edge, scale: number) {
     this.scale=scale
     this.legs=[{edge:first,start:0}]
-    this.plan(150)
+    this.plan(150/scale)
     const available=endOf(this.legs.at(-1)!)
-    this.width=Math.min(4.5,first.route.kind==='tunnel'?boreRailSpan(first.route).pitch*.63:first.route.w/railCount(first.route)*.63)
-    this.pitch=Math.min(16,available*.65)
+    const dims=railDimensions(first.route,scale)
+    this.width=dims.carWidth
+    this.height=3.9/scale
+    this.wheelOffset=dims.offset*4.5/this.width
+    this.pitch=Math.min(16/scale,available*.65)
     this.count=Math.max(1,Math.min(first.route.cars??3,Math.floor(available*.85/this.pitch)))
     this.half=this.count*this.pitch/2
     this.center=this.half
     const firstStop=this.target()
-    if (!first.reverse.next.length && this.next && firstStop.at<=this.next.w/2+3) this.center=firstStop.at
+    if (!first.reverse.next.length && this.next && firstStop.at<=this.next.w/2+3/scale) this.center=firstStop.at
   }
   get lane(){return this.at(this.center).edge.lane}
   get kmh(){return Math.round(this.speed*3.6)}
@@ -235,7 +309,7 @@ export class Train {
     return this.legs.find(l=>endOf(l)>=d) ?? this.legs.at(-1)!
   }
   private target() {
-    this.plan(this.center+Math.max(500, this.half+1100/this.scale))
+    this.plan(this.center+this.half+1100/this.scale)
     const last=endOf(this.legs.at(-1)!)
     const end=this.terminal ? last-this.half : Infinity
     let at=end
@@ -251,7 +325,7 @@ export class Train {
       }
     }
     // Turn at the platform itself instead of stopping a second time at the buffer.
-    return {at,reverse:this.terminal && (at===end || (!!this.next && last-at<=this.next.w/2+3))}
+    return {at,reverse:this.terminal && (at===end || (!!this.next && last-at<=this.next.w/2+3/this.scale))}
   }
   private reverse() {
     // Keep the entire occupied span. Reversing swaps cabs without shifting cars.
@@ -269,7 +343,7 @@ export class Train {
       const link=j.links.find(v=>v.route===l.edge.route)
       if(!link || (link.at-l.edge.from)*(link.at-l.edge.to)>.001)continue
       const gap=l.start+Math.abs(link.at-l.edge.from)-this.center
-      if(gap> -this.half-j.radius-2)return gap
+      if(gap> -this.half-j.radius-2/this.scale)return gap
     }
     return Infinity
   }
@@ -303,7 +377,7 @@ export class Train {
       this.waiting=this.current?.dwell??(this.current?8:2)
       this.reversing=reverse
     } else this.center+=this.speed*dt/this.scale
-    while(this.legs.length>1 && endOf(this.legs[0])<this.center-this.half-1)this.legs.shift()
+    while(this.legs.length>1 && endOf(this.legs[0])<this.center-this.half-1/this.scale)this.legs.shift()
   }
   sample(relative=0) {
     const d=this.center+relative
@@ -317,7 +391,7 @@ export class Train {
       const neighbor=this.legs[i+side]?.edge
       if (!neighbor || neighbor.route===e.route) continue
       const gap=side<0 ? d-l.start : endOf(l)-d
-      const mix=.5*clamp(1-gap/Math.min(16,e.length/2))
+      const mix=.5*clamp(1-gap/Math.min(16/this.scale,e.length/2))
       if(!mix)continue
       const a=railLane(e.route,atDistance(e.track,side<0?e.from:e.to),e.lane,e.joins)
       const b=railLane(neighbor.route,atDistance(neighbor.track,side<0?neighbor.to:neighbor.from),neighbor.lane,neighbor.joins)
@@ -325,7 +399,7 @@ export class Train {
       v.z+=(b.z-a.z)*mix
       v.y+=(b.y-a.y)*mix
     }
-    return v
+    return {...v,railTop:railHeadHeight(e.crossings,at,this.scale)}
   }
 }
 
@@ -345,7 +419,8 @@ export function services(m: Project, tracks: Map<Route,Track>, nodes:Junction[])
     const terminals=component.filter(e=>!e.reverse.next.length)
     const starts=terminals.length?terminals:component
     const start=starts.sort((a,b)=>b.length-a.length).find(e=>direction(e)===(e.lane%2?-1:1))??starts[0]
-    if(start.length>=8 || component.some(e=>e.length>=8)) trains.push(new Train(start,m.settings.size/1000))
+    const scale=m.settings.size/1000
+    if(component.some(e=>e.length*scale>=8)) trains.push(new Train(start,scale))
   }
   return trains
 }
@@ -360,7 +435,7 @@ export class RailSignals {
     const limits=new Map<Train,number>()
     for(const j of this.nodes) {
       if(j.kind!=='railcross')continue
-      const near=trains.map(train=>({train,d:train.approach(j)-train.half-j.radius-3}))
+      const near=trains.map(train=>({train,d:train.approach(j)-train.half-j.radius-3/this.scale}))
         .filter(({d})=>d<1100/this.scale).sort((a,b)=>a.d-b.d)
       const owner=near.find(v=>v.train===this.owners.get(j))??near[0]
       if(!owner){this.owners.delete(j);continue}

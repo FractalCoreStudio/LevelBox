@@ -1,15 +1,71 @@
-import {type Project,type Route,type Point,dist,clamp,height,lerp,boundsOf,edgeWidth,onMap,nearest} from './model'
+import {type Project,type BusLine,type Route,dist,clamp,lerp,edgeWidth} from './model'
 import {type Track,type Node3,type Junction,atDistance,isBridge,shift} from './network'
 import {laneOffset} from './lanes'
 
-type Place={side?:number;name:string;dwell:number;bus:boolean;taxi:boolean;explicit:boolean}
+type Place={id?:string;side?:number;name:string;dwell:number;bus:boolean;taxi:boolean;explicit:boolean}
 type Vertex={p:Node3; edges:Edge[]; stop?:Place; gate?:Junction}
 type Edge={from:Vertex;to:Vertex;r:Route;t:Track;a:number;b:number}
-type Visit={at:number; stop:Place; curb:Node3}
+type Visit={at:number; stop:Place; curb:Node3;returning:boolean;doorSide:1|-1}
 type Candidate={p:Node3;r:Route}
-export type Circuit={track:Track;visits:Visit[];taxi:boolean;gates:{at:number;j:Junction}[]}
+type Waypoint={v:Vertex;stop:Place}
+type Span={lo:number;hi:number}
+export type Circuit={
+  id?:string;name:string;track:Track;visits:Visit[];taxi:boolean
+  gates:{at:number;j:Junction}[]
+  zones:Span[]
+}
+
+// Project every same-level crossing onto the actual lane, including turn
+// curves. Use a spatial index so nearby junctions on a different road are
+// covered without comparing every sample with the whole city's network.
+function junctionAreas(junctions:Junction[],unit:number){
+  const cells=new Map<number,Junction[]>()
+  const key=(x:number,z:number)=>Math.floor(x/64)+Math.floor(z/64)*65536
+  const margin=Math.max(8,6*unit+2)
+  for(const j of junctions){
+    if(j.continuation||!j.links.some(l=>l.route.kind==='road'))continue
+    const r=j.radius+margin+6
+    for(let x=Math.floor((j.x-r)/64);x<=Math.floor((j.x+r)/64);x++)
+      for(let z=Math.floor((j.z-r)/64);z<=Math.floor((j.z+r)/64);z++){
+        const k=x+z*65536
+        if(!cells.has(k))cells.set(k,[])
+        cells.get(k)!.push(j)
+      }
+  }
+  const unsafe=(p:Node3)=>cells.get(key(p.x,p.z))?.some(j=>
+    Math.abs(j.y-p.y)<2*unit&&dist(j,p)<j.radius+margin)??false
+  function zones(track:Track,taxi:boolean){
+    const buffer=(taxi?2.6:5.6)*unit+.5
+    const spans:Span[]=[]
+    for(let i=1;i<track.length;i++){
+      const a=track[i-1],b=track[i],length=b.length-a.length
+      const near=cells.get(key((a.x+b.x)/2,(a.z+b.z)/2))
+      if(!near)continue
+      const dx=(b.x-a.x)/length,dz=(b.z-a.z)/length
+      for(const j of near){
+        const along=(j.x-a.x)*dx+(j.z-a.z)*dz
+        const lateral=(j.z-a.z)*dx-(j.x-a.x)*dz
+        const radius=j.radius+buffer
+        if(Math.abs(lateral)>=radius||Math.abs(j.y-lerp(a.y,b.y,clamp(along/length)))>=2*unit)continue
+        const half=Math.sqrt(radius*radius-lateral*lateral)
+        const lo=Math.max(0,along-half),hi=Math.min(length,along+half)
+        if(hi>lo)spans.push({lo:a.length+lo,hi:a.length+hi})
+      }
+    }
+    const merged:Span[]=[]
+    for(const s of spans.sort((a,b)=>a.lo-b.lo)){
+      const last=merged.at(-1)
+      if(last&&s.lo<=last.hi+.01)last.hi=Math.max(last.hi,s.hi)
+      else merged.push(s)
+    }
+    return merged
+  }
+  return {unsafe,zones,margin}
+}
 
 export function lines(m:Project,tracks:Map<Route,Track>,junctions:Junction[]){
+  const unit=1000/m.settings.size,areas=junctionAreas(junctions,unit)
+  const plans=m.busLines??[]
   const roads=[...tracks].filter(([r,t])=>(r.kind==='road'||r.kind==='tunnel'&&r.interior!=='rail')&&t.length>=2)
   const splits=new Map<Route,Map<number,Vertex>>()
   const make=(p:Node3):Vertex=>({p,edges:[]})
@@ -24,12 +80,13 @@ export function lines(m:Project,tracks:Map<Route,Track>,junctions:Junction[]){
     }
     splits.set(r,cuts)
   }
-  const excluded=new Map<Route,{lo:number;hi:number}[]>()
+  const excluded=new Map<Route,Span[]>()
   for(const j of junctions){
     const links=j.links.filter(l=>splits.has(l.route))
     for(const {route,at} of links){
       if(!excluded.has(route))excluded.set(route,[])
-      excluded.get(route)!.push({lo:at-j.radius-5,hi:at+j.radius+5})
+      const radius=j.radius+areas.margin
+      excluded.get(route)!.push({lo:at-radius,hi:at+radius})
     }
     if(!links.length||links.length<2&&j.kind!=='crossing')continue
     const first=links[0]
@@ -39,6 +96,14 @@ export function lines(m:Project,tracks:Map<Route,Track>,junctions:Junction[]){
   }
   // Sweep only this road's junction spans, even on large multi-tile maps.
   const byRoad=new Map<Route,Candidate[]>(),byId=new Map<string,Candidate[]>()
+  const unsafe=(r:Route,p:Node3)=>{
+    if(areas.unsafe(p))return true
+    for(const dir of [-1,1]){
+      const side=r.traffic==='left'?-dir:dir
+      if(areas.unsafe(shift(p,laneOffset(r,dir,0)))||areas.unsafe(shift(p,side*edgeWidth(r,side))))return true
+    }
+    return false
+  }
   for(const [r,t] of roads){
     if(r.kind!=='road'||r.approach)continue
     const spans=(excluded.get(r)??[]).sort((a,b)=>a.lo-b.lo)
@@ -46,25 +111,32 @@ export function lines(m:Project,tracks:Map<Route,Track>,junctions:Junction[]){
     const local:Candidate[]=[]
     for(const p of t){
       while(i<spans.length&&spans[i].lo<p.length)until=Math.max(until,spans[i++].hi)
-      if(p.length<8||t.at(-1)!.length-p.length<8||p.length<until||isBridge(r,p))continue
+      if(p.length<areas.margin||t.at(-1)!.length-p.length<areas.margin||p.length<until||isBridge(r,p)||unsafe(r,p))continue
       local.push({r,p})
     }
     byRoad.set(r,local)
     if(r.id)byId.set(r.id,local)
   }
   const candidates=[...byRoad.values()].flat()
+  const named=new Map<string,Waypoint>()
   function place(r:Route,p:Node3,stop:Place){
+    if(unsafe(r,p))return
     const cuts=splits.get(r)!
-    const old=[...cuts.values()].find(v=>v.stop&&Math.abs(v.p.length-p.length)<16)
+    // Keep distinct named platforms addressable even when very close.
+    const tolerance=stop.explicit ? .01 : 16
+    const old=[...cuts.values()].find(v=>v.stop&&Math.abs(v.p.length-p.length)<tolerance)
     if(old?.stop){
-      if(old.stop.explicit&&!stop.explicit)return
+      if(stop.id&&stop.bus)named.set(stop.id,{v:old,stop})
+      if(old.stop.explicit&&!stop.explicit&&old.stop.bus)return
       old.stop.bus ||= stop.bus;old.stop.taxi ||=stop.taxi
       return
     }
-    cuts.set(p.length,{...make(p),stop})
+    const v={...make(p),stop}
+    cuts.set(p.length,v)
+    if(stop.id&&stop.bus)named.set(stop.id,{v,stop})
   }
   const targets=m.objects.filter(o=>['station','konbini','stop'].includes(o.kind)).sort((a,b)=>Number(b.kind==='stop')-Number(a.kind==='stop'))
-  const parents=new Set(targets.filter(o=>o.kind==='stop').map(o=>o.parent))
+  const parents=new Set(targets.filter(o=>o.kind==='stop'&&!o.taxi).map(o=>o.parent))
   for(const o of targets){
     const explicit=o.kind==='stop',taxi=explicit&&!!o.taxi
     if(!explicit&&o.id&&parents.has(o.id))continue
@@ -88,7 +160,7 @@ export function lines(m:Project,tracks:Map<Route,Track>,junctions:Junction[]){
       const side=Math.sign((o.z-p.z)*Math.cos(p.angle)-(o.x-p.x)*Math.sin(p.angle))||1
       const offset=side*(edgeWidth(r,side)+.7),a=shift(p,offset)
       for(const q of [t[i-1],t[i+1]]){
-        if(!q||isBridge(r,q)||q.length<8||t.at(-1)!.length-q.length<8)continue
+        if(!q||isBridge(r,q)||q.length<areas.margin||t.at(-1)!.length-q.length<areas.margin)continue
         if(excluded.get(r)?.some(s=>s.lo<Math.max(p.length,q.length)&&s.hi>Math.min(p.length,q.length)))continue
         const b=shift(q,offset),dx=b.x-a.x,dz=b.z-a.z
         const u=clamp(((o.x-a.x)*dx+(o.z-a.z)*dz)/(dx*dx+dz*dz||1))
@@ -96,7 +168,19 @@ export function lines(m:Project,tracks:Map<Route,Track>,junctions:Junction[]){
         if(d<best){best=d;near={r,p:atDistance(t,lerp(p.length,q.length,u))}}
       }
     }
-    if(near)place(near.r,near.p,{side:Math.sign((o.z-near.p.z)*Math.cos(near.p.angle)-(o.x-near.p.x)*Math.sin(near.p.angle)),name:o.label||(explicit?taxi?'Taxistand':'Haltestelle':o.kind==='station'?'Bahnhof':'Konbini'),bus:!taxi,taxi:taxi||!explicit,explicit,dwell:clamp(o.kind==='stop'?o.dwell??6:6,4,30)})
+    if(!near)continue
+    const {r,p}=near
+    if(explicit&&Math.abs((o.x-p.x)*Math.cos(p.angle)+(o.z-p.z)*Math.sin(p.angle))>Math.max(3,o.w/2))continue
+    place(r,p,{
+      id:o.id,side:Math.sign((o.z-p.z)*Math.cos(p.angle)-(o.x-p.x)*Math.sin(p.angle)),
+      name:o.label||(explicit?taxi?'Taxistand':'Haltestelle':o.kind==='station'?'Bahnhof':'Konbini'),
+      bus:!taxi,taxi:taxi||!explicit,explicit,dwell:clamp(explicit?o.dwell??6:6,4,30)
+    })
+    // Keep saved routes working when a station receives its own platform.
+    if(explicit&&!taxi&&o.parent&&o.id&&!named.has(o.parent)){
+      const platform=named.get(o.id)
+      if(platform)named.set(o.parent,platform)
+    }
   }
   for(const [r,t] of roads){
     const cuts=[...splits.get(r)!].sort(([a],[b])=>a-b)
@@ -107,6 +191,16 @@ export function lines(m:Project,tracks:Map<Route,Track>,junctions:Junction[]){
     }
   }
   const circuits:Circuit[]=[]
+  // A managed line is all-or-nothing. Never substitute a different stop or
+  // silently omit an unreachable leg of a saved timetable.
+  for(const plan of plans){
+    if(plan.enabled===false||plan.stops.length<2||plan.stops.length>40||
+      new Set(plan.stops).size!==plan.stops.length||!plan.stops.every(id=>named.has(id)))continue
+    const ordered=plan.stops.map(id=>named.get(id)!)
+    const line=itinerary(ordered,false,unit,areas,plan.name,plan)
+    if(line)circuits.push(line)
+    if(circuits.length===8)break
+  }
   const seen=new Set<Vertex>()
   for(const cuts of splits.values())for(const start of cuts.values()){
     if(seen.has(start))continue
@@ -121,7 +215,16 @@ export function lines(m:Project,tracks:Map<Route,Track>,junctions:Junction[]){
     const needed=2-stops.filter(s=>s.stop!.bus).length
     const roadsHere=new Set<Route>()
     if(needed>0)for(const v of group)for(const e of v.edges)roadsHere.add(e.r)
-    const local=[...roadsHere].flatMap(r=>byRoad.get(r)??[])
+    const local=[...roadsHere].flatMap(r=>byRoad.get(r)??[]).filter(({r,p})=>{
+      if(p.ground<=0)return false
+      const half=Math.max(5.5*unit,4),t=tracks.get(r)!
+      for(const sign of [-1,1]){
+        const q=atDistance(t,p.length+sign*half)
+        const drift=(q.z-p.z)*Math.cos(p.angle)-(q.x-p.x)*Math.sin(p.angle)
+        if(q.ground<=0||isBridge(r,q)||Math.abs(drift)>.75*unit||Math.abs(q.y-p.y)>half*.12)return false
+      }
+      return true
+    })
     for(let i=0;i<needed;i++){
       let best=32
       let extra:typeof local[number]|undefined
@@ -152,10 +255,12 @@ export function lines(m:Project,tracks:Map<Route,Track>,junctions:Junction[]){
       stops.push(v);group.add(v)
     }
     for(const taxi of [false,true]){
+      if(!taxi&&plans.length)continue
       const served=stops.filter(v=>taxi?v.stop!.taxi:v.stop!.bus)
       if(taxi&&served.length<2)for(const v of stops)if(!served.includes(v))served.push(v)
       if(served.length<2)continue
-      const line=itinerary(served.slice(0,40),taxi,1000/m.settings.size)
+      const name=(taxi?'Taxi ':'Linie ')+(circuits.filter(l=>l.taxi===taxi).length+1)
+      const line=itinerary(served.slice(0,40).map(v=>({v,stop:v.stop!})),taxi,unit,areas,name)
       if(line)circuits.push(line)
     }
     if(circuits.length>=16)return circuits
@@ -163,35 +268,63 @@ export function lines(m:Project,tracks:Map<Route,Track>,junctions:Junction[]){
   return circuits
 }
 
-// Dijkstra on the editor's actual junction links. Crossings at different levels
-// never create a transfer. Alternate directions use opposite curb lanes.
-function itinerary(stops:Vertex[],taxi:boolean,unit:number){
-  let current=stops[0]
-  const remaining=new Set(stops.slice(1))
-  const out:Edge[]=[]
-  while(remaining.size){
-    const costs=new Map([[current,0]]),previous=new Map<Vertex,Edge>(),open=new Set([current])
-    let next:Vertex|undefined
-    while(open.size){
-      let v=open.values().next().value!
-      for(const q of open)if(costs.get(q)!<costs.get(v)!)v=q
-      open.delete(v)
-      if(remaining.has(v)){next=v;break}
-      for(const e of v.edges){
-        const d=costs.get(v)!+Math.abs(e.b-e.a)
-        if(d>=(costs.get(e.to)??Infinity))continue
-        open.add(e.to);costs.set(e.to,d);previous.set(e.to,e)
+// Dijkstra over actual editor links. A crossing at a different elevation never
+// provides a transfer. The nearest eligible destination is used for auto lines.
+function leg(start:Vertex,target:(v:Vertex)=>boolean){
+  const cost=new Map([[start,0]]),previous=new Map<Vertex,Edge>()
+  const open=[{v:start,d:0}]
+  while(open.length){
+    const {v,d}=open[0],last=open.pop()!
+    if(open.length){
+      let i=0
+      while(2*i+1<open.length){
+        let c=2*i+1
+        if(c+1<open.length&&open[c+1].d<open[c].d)c++
+        if(last.d<=open[c].d)break
+        open[i]=open[c]
+        i=c
       }
+      open[i]=last
     }
-    if(!next)break
-    const path:Edge[]=[]
-    for(let v=next;v!==current;){
-      const e=previous.get(v)!
-      path.unshift(e);v=e.from
+    if(cost.get(v)!<d)continue
+    if(target(v)){
+      const path:Edge[]=[]
+      for(let node=v;node!==start;){
+        const edge=previous.get(node)!
+        path.push(edge)
+        node=edge.from
+      }
+      return {end:v,path:path.reverse()}
     }
-    out.push(...path);current=next;remaining.delete(next)
+    for(const edge of v.edges){
+      const distance=d+Math.abs(edge.b-edge.a)
+      if(distance>=(cost.get(edge.to)??Infinity))continue
+      cost.set(edge.to,distance)
+      previous.set(edge.to,edge)
+      let i=open.length
+      while(i>0){
+        const parent=(i-1)>>1
+        if(open[parent].d<=distance)break
+        open[i]=open[parent]
+        i=parent
+      }
+      open[i]={v:edge.to,d:distance}
+    }
   }
-  if(!out.length)return
+}
+
+function itinerary(stops:Waypoint[],taxi:boolean,unit:number,areas:ReturnType<typeof junctionAreas>,name:string,plan?:BusLine):Circuit|undefined{
+  let current=stops[0].v
+  const remaining=new Map(stops.slice(1).map(s=>[s.v,s.stop]))
+  const out:Edge[]=[],scheduled=new Map([[0,stops[0].stop]])
+  for(let i=1;i<stops.length;i++){
+    const result=leg(current,plan?v=>v===stops[i].v:v=>remaining.has(v))
+    if(!result?.path.length)return
+    for(const edge of result.path)out.push(edge)
+    current=result.end
+    scheduled.set(out.length,plan?stops[i].stop:remaining.get(current)!)
+    remaining.delete(current)
+  }
   const loop=[...out,...out.slice().reverse().map(e=>({...e,a:e.b,b:e.a,from:e.to,to:e.from}))]
   const track:Track=[],visits:Visit[]=[],gates:Circuit['gates']=[]
   const headings=new Map<Node3,number>()
@@ -214,16 +347,18 @@ function itinerary(stops:Vertex[],taxi:boolean,unit:number){
     const start=trim(prior),end=len-trim(loop[(i+1)%loop.length])
     const b=lane(start)
     const a=track.at(-1)??shift(atDistance(e.t,e.a),-offset)
-    const stop=e.from.stop
+    // The leg boundary determines service. A stop passed on the way to a
+    // requested destination is not served early or twice on the same leg.
+    const stop=scheduled.get(Math.min(i,loop.length-i))
     const arrival=reverse&&stop?.side===-side
     function visit(stop:Place,s:number,travel:number){
       const p=atDistance(e.t,e.a)
       const curb=shift(p,s*(edgeWidth(e.r,s)-.6))
       const point=track.at(-1)!
-      visits.push({stop,at:point.length,curb})
+      visits.push({stop,at:point.length,curb,returning:i>=out.length,doorSide:s*travel<0?-1:1})
       headings.set(point,p.angle+(travel<0?Math.PI:0))
     }
-    if(arrival&&stops.includes(e.from)){
+    if(arrival){
       append(a)
       visit(stop,-side,-dir)
     }
@@ -251,19 +386,21 @@ function itinerary(stops:Vertex[],taxi:boolean,unit:number){
     }
     append(b)
     if(e.from.gate)gates.push({at:track.at(-1)!.length,j:e.from.gate})
-    if(!arrival&&stop&&stops.includes(e.from)){
+    if(!arrival&&stop){
       visit(stop.side===-side?{...stop,explicit:false}:stop,side,dir)
     }
     const parts=Math.ceil((end-start)/2)
     for(let j=1;j<=parts;j++)append(lane(lerp(start,end,j/parts)))
   }
-  if(track.length<3||visits.length<2)return
+  if(track.length<3||visits.length!==2*stops.length-2)return
   for(let i=0;i<track.length;i++){
     const a=track[i-1]??track.at(-2)!,b=track[i+1]??track[1]
     track[i].angle=headings.get(track[i])??Math.atan2(b.z-a.z,b.x-a.x)
   }
   track.at(-1)!.angle=track[0].angle
-  return {track,visits,taxi,gates}
+  const zones=areas.zones(track,taxi)
+  if(visits.some(v=>zones.some(z=>v.at>=z.lo&&v.at<=z.hi)))return
+  return {id:plan?.id,name,track,visits,taxi,gates,zones}
 }
 
 export class Shuttle{
@@ -272,6 +409,9 @@ export class Shuttle{
   at:number
   wait:number
   requested=false
+  private passenger=false
+  private sitting=false
+  private elapsed=.65
   private speeds:Float32Array
   private segment=0
   constructor(public line:Circuit,public unit:number){
@@ -295,17 +435,88 @@ export class Shuttle{
   get current(){return this.line.visits[this.index]}
   get next(){return this.line.visits[(this.index+1)%this.line.visits.length]}
   get pose(){return atDistance(this.line.track,this.at)}
-  tick(dt:number,blocked:Junction[]){
-    if(this.wait>0){this.wait=Math.max(0,this.wait-dt);return}
+  get door(){return this.line.taxi?0:clamp(Math.min(this.elapsed,this.wait)/.65)}
+  get canBoard(){return this.wait>0&&this.speed===0&&(this.line.taxi||this.door>=1)}
+  get seated(){return this.sitting}
+  board(preview=false){
+    if(!preview&&!this.canBoard)return false
+    this.passenger=true
+    this.sitting=this.line.taxi
+    if(!preview)this.wait=Math.max(this.wait,1.5)
+    return true
+  }
+  sit(seated=true){
+    if(!this.passenger||this.line.taxi&&!seated)return false
+    this.sitting=seated
+    return true
+  }
+  alight(){
+    if(!this.passenger||!this.canBoard)return false
+    this.leave()
+    return true
+  }
+  leave(){
+    this.passenger=false
+    this.sitting=false
+  }
+  ahead(distance:number){
+    const t=this.line.track,len=t.at(-1)!.length
+    return atDistance(t,((this.at+distance)%len+len)%len)
+  }
+  // First occupied span whose end is beyond the requested chainage.
+  private zoneAt(at:number){
+    const zones=this.line.zones
+    let lo=0,hi=zones.length
+    while(lo<hi){
+      const mid=(lo+hi)>>1
+      if(zones[mid].hi<=at)lo=mid+1
+      else hi=mid
+    }
+    return lo
+  }
+  get inJunction(){
+    const span=this.line.zones[this.zoneAt(this.at)]
+    return !!span&&this.at>span.lo
+  }
+  // The caller should check for traffic through the exit, not merely up
+  // to the entry line. Include enough room to brake before a blocked box.
+  get clearance(){
+    const len=this.line.track.at(-1)!.length,zones=this.line.zones
+    const gap=(this.next.at-this.at+len)%len
+    let sight=Math.max(16,this.speed*this.speed/4+5)*this.unit
+    const first=this.zoneAt(this.at)
+    for(let i=first;i<first+zones.length&&sight<gap;i++){
+      const zone=zones[i%zones.length],offset=(i>=zones.length?len:0)-this.at
+      if(zone.lo+offset>sight)break
+      sight=Math.max(sight,zone.hi+offset+2*this.unit)
+    }
+    return Math.min(gap,sight)
+  }
+  // clearance is free travel of the centre of this vehicle, in map units.
+  tick(dt:number,blocked:Junction[],clearance=Infinity){
+    if(this.wait>0){
+      this.elapsed+=dt
+      this.wait=Math.max(0,this.wait-dt)
+      return
+    }
     const track=this.line.track,len=track.at(-1)!.length
     const gap=(this.next.at-this.at+len)%len
     // Measure along the route. A closed gate on a nearby or stacked road
     // must not stop this vehicle. Leave the crossing clear once inside it.
-    let signal=Infinity
+    let signal=Math.max(0,clearance)
     if(blocked.length)for(const {j,at} of this.line.gates){
       if(!blocked.includes(j))continue
       const ahead=(at-this.at+len)%len-j.radius
       if(ahead>0)signal=Math.min(signal,Math.max(0,ahead-2-(this.line.taxi?2.2:5.1)*this.unit))
+    }
+    if(signal<gap){
+      const at=(this.at+signal)%len,zone=this.line.zones[this.zoneAt(at)]
+      if(zone&&zone.lo<=at){
+        const entry=(zone.lo-this.at+len)%len
+        // A queue beyond the intersection must not strand the bus in it.
+        // Preserve emergency braking if a hazard appears after entry.
+        if(entry<=signal+.001)signal=Math.max(0,entry-.25*this.unit)
+      }
     }
     if(track[this.segment].length>this.at)this.segment=0
     while(this.segment+1<this.speeds.length&&track[this.segment+1].length<=this.at)this.segment++
@@ -316,35 +527,10 @@ export class Shuttle{
     if(step+.01<gap){this.at=(this.at+step)%len;return}
     this.index=(this.index+1)%this.line.visits.length
     this.at=this.current.at;this.speed=0
+    this.elapsed=0
     this.wait=this.line.taxi?3:this.current.stop.dwell+(this.requested?4:0)
     this.requested=false
   }
 }
 
-// Find navigable straight reaches in sea or river water with room for the hull.
-export function sailing(m:Project){
-  const {min,max,north,south}=boundsOf(m)
-  const routes:Track[]=[]
-  if(!m.heights.some(h=>h<-.9))return routes
-  const docks=m.routes.filter(r=>r.kind==='pier'||r.kind==='rail'||r.kind==='road').map(r=>({
-    r,x0:Math.min(...r.points.map(p=>p.x))-r.w/2-5,x1:Math.max(...r.points.map(p=>p.x))+r.w/2+5,
-    z0:Math.min(...r.points.map(p=>p.z))-r.w/2-5,z1:Math.max(...r.points.map(p=>p.z))+r.w/2+5
-  }))
-  const step=Math.max(14,(max-min)/80,(south-north)/80)
-  for(const vertical of [true,false]){
-    let best:Track=[],score=0
-    for(let j=(vertical?min:north)+step;j<(vertical?max:south)-step;j+=step){
-      let run:Track=[]
-      for(let d=(vertical?north:min)+6;d<(vertical?south:max)-6;d+=3){
-        const x=vertical?j:d,z=vertical?d:j
-        if(!onMap(m,x,z)||height(m,x,z)>-.9||docks.some(d=>x>d.x0&&x<d.x1&&z>d.z0&&z<d.z1&&nearest({x,z},d.r).d<d.r.w/2+5)||[[-3,0],[3,0],[0,-3],[0,3]].some(([a,b])=>height(m,x+a,z+b)>-.35)){
-          run=[];continue
-        }
-        run.push({x,z,ground:-1,y:0,angle:vertical?Math.PI/2:0,length:run.length*3})
-        if(run.length>score){best=run;score=run.length}
-      }
-    }
-    if(best.length>25&&!routes.some(r=>r[0].x>=best[0].x-10&&r[0].x<=best.at(-1)!.x+10&&best[0].z>=r[0].z-10&&best[0].z<=r.at(-1)!.z+10))routes.push(best)
-  }
-  return routes
-}
+export {sailing} from './sailing'

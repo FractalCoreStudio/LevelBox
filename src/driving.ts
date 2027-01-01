@@ -125,6 +125,13 @@ export class RoadVehicle {
       const next=this.surface.sample(p.x-Math.sin(heading)*step*this.unit,p.z-Math.cos(heading)*step*this.unit,p.y,(bike?.34:.88)*this.unit)
       const incline=next&&this.contacts(next,this.yaw+turnAngle)
       if(!next||incline===undefined||Math.abs(incline)>.57) {this.speed=0;break}
+      const motion=v.mobility?.motion
+      if(motion&&!motion.traverse(motion.player,
+        {...p,angle:-Math.PI/2-this.yaw},{...next,angle:-Math.PI/2-this.yaw-turnAngle},
+        (bike?.95:2.22)*this.unit,(bike?.37:.94)*this.unit,'vehicle')) {
+        this.speed=0
+        break
+      }
       this.position=next
       this.distance+=step
       this.yaw+=turnAngle

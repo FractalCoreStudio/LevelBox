@@ -83,8 +83,15 @@ reconcilePeople(m)
 assert.equal(n.goal, '')
 for (const land of ['coast', 'valley'] as const) {
   const g = generate({ ...initial, land, density: 0 })
-  const count = g.routes.find((r) => r.kind === 'river')!.knots!.length
-  assert(count <= 12)
+  const river = g.routes.find((r) => r.kind === 'river')!
+  const count = river.knots!.length
+  // The coastal generator also models the widening mouth. Keep the same
+  // editable-knot budget upstream and check that the mouth remains intact.
+  const mouth = land==='coast' && (river.knots!.at(-1)!.width??0)>river.w+40
+  assert(count <= 12 + Number(mouth))
+  const editable=structuredClone(river)
+  reduceRiver(editable)
+  assert(editable.knots!.length<=12)
   const scene = build(g)
   const graph = new WalkMap(g, scene.tracks, scene.junctions)
   g.people = []

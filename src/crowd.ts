@@ -1,3 +1,4 @@
+import {hull,type Motion} from './motion'
 import { Figures } from './figure'
 import * as T from 'three'
 import { type Citizen, type Project, clamp, lerp, dist } from './model'
@@ -112,6 +113,9 @@ export class Crowd {
     if (group) this.group.add(group)
     this.refresh(false)
   }
+  reserve(motion:Motion){
+    for(const w of this.walkers)motion.put(hull(w,{...w.p,angle:w.angle},.3*motion.unit,.28*motion.unit,'walker'))
+  }
   tick(dt: number) {
     const v = this.view,
       m = v.project
@@ -138,9 +142,12 @@ export class Crowd {
           const len = Math.hypot(dist(w.p, next), w.p.y - next.y)
           const u = Math.min(1, travel / (len || 1))
           w.angle = Math.atan2(next.z - w.p.z, next.x - w.p.x)
+          const p = { x: lerp(w.p.x, next.x, u), z: lerp(w.p.z, next.z, u), y: lerp(w.p.y, next.y, u) }
+          const motion=v.mobility?.motion
+          if(motion&&!motion.traverse(w,{...w.p,angle:w.angle},{...p,angle:w.angle},.3*motion.unit,.28*motion.unit))break
           w.phase += Math.min(travel, len) * m.settings.size * 0.004
           moving = true
-          w.p = { x: lerp(w.p.x, next.x, u), z: lerp(w.p.z, next.z, u), y: lerp(w.p.y, next.y, u) }
+          w.p = p
           w.at = u === 1 ? j : lerp(w.at, j, u)
           travel -= len
         }

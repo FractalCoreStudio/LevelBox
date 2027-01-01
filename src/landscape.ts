@@ -1,7 +1,8 @@
 import {type Point,type Project,type Knot,type Route,type LandKind,STEP,boundsOf,onMap,height,clamp,dist,lerp,rand,noise,nearest,nearRoad,nearObject,roadside,addTree,edgeWidth} from './model'
 import {initKnots,resample,uid,simple,isBuilding} from './planning'
 
-export const zoneLabels={ridge:'Gebirge',woods:'Waldgebiet',grassland:'Wiesenfläche',clearing:'Lichtung',park:'Park',district:'Viertel',court:'Platz',pond:'See'}
+import {beachCells,inland} from './beach'
+export const zoneLabels={beach:'Strand',ridge:'Gebirge',woods:'Waldgebiet',grassland:'Wiesenfläche',clearing:'Lichtung',park:'Park',district:'Viertel',court:'Platz',pond:'See'}
 export function makeShape(shape:LandKind,anchors:Knot[],seed:number,w=100,rise=70,cover=75){
   const r:Route={id:'area'+uid(),kind:'foot',shape,points:[],seed,w,rise,cover}
   initKnots(r,anchors,true)
@@ -63,6 +64,13 @@ export function applyLandscape(m:Project){
       if(other>=0&&amount>other)delta.set(i,amount)
     })
   }
+  for(const r of m.shapes??[])if(r.shape==='beach'){
+    resample(r)
+    beachCells(m,r,(i,mix,target)=>{
+      const h=base[i]+(delta.get(i)??0)
+      delta.set(i,lerp(h,target,mix)-base[i])
+    })
+  }
   m.landDelta=[]
   for(const [i,d] of delta){
     const y=clamp(+(base[i]+d).toFixed(3),-36,390)
@@ -73,6 +81,26 @@ export function applyLandscape(m:Project){
 export function cutouts(m:Project){return (m.shapes??[]).filter(s=>s.shape==='clearing')}
 export function populate(m:Project,r:Route){
   const kind=r.shape!,rng=rand(r.seed??1),b=box(r),holes=cutouts(m)
+  if(kind==='beach'&&r.palms){
+    // Use arclength, not sample count. Changing a handle keeps the planting density.
+    const unit=1000/m.settings.size
+    let at=(3+rng()*4)*unit
+    for(let i=1;i<r.points.length&&m.objects.length<15000;i++){
+      const a=r.points[i-1],b=r.points[i],len=dist(a,b)
+      if(len<.001)continue
+      for(;at<=len;at+=(8+rng()*7)*unit){
+        const f=at/len,q={x:lerp(a.x,b.x,f),z:lerp(a.z,b.z,f)},n=inland(m,q)
+        const width=lerp(a.width!,b.width!,f)
+        if(width<6*unit)continue
+        const reach=Math.max(5.5*unit,width*(.58+rng()*.34))
+        const p={x:q.x+n.x*reach,z:q.z+n.z*reach}
+        if(!onMap(m,p.x,p.z)||nearRoad(m,p,3.8*unit)||nearObject(m,p,3.1*unit)||holes.some(h=>inside(p,h)))continue
+        addTree(m,p,rng,true,r.id)
+      }
+      at-=len
+    }
+    return
+  }
   if(!['woods','park','court','district'].includes(kind))return
   const spacing=kind==='district'?21:kind==='court'?24:kind==='park'?12:8
   const rate=kind==='district'?.94:kind==='court'?.45:(r.cover??75)/100
@@ -102,7 +130,7 @@ export function refreshRegions(m:Project,prev?:Project){
   if(!diff.length)return
   const holes=diff.some(r=>r.shape==='clearing')
   const ids=new Set(diff.map(r=>r.id))
-  if(holes)for(const r of shapes)if(r.shape==='woods'||r.shape==='park')ids.add(r.id)
+  if(holes)for(const r of shapes)if(r.shape==='woods'||r.shape==='park'||r.shape==='beach')ids.add(r.id)
   m.objects=m.objects.filter(o=>!o.zone||!ids.has(o.zone)||m.quests?.some(q=>q.steps.includes(o.id!))||m.people?.some(p=>p.home===o.id||p.goal===o.id))
   const areas=shapes.filter(r=>['woods','grassland','clearing'].includes(r.shape??''))
   const trees=m.maskedTrees??[]

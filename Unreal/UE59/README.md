@@ -1,8 +1,8 @@
-# Level Box Studio · UE 5.9 · 0.12 Preview 2
+# Level Box Studio · UE 5.9 · 0.13.0
 
 [Bedienung, Änderungen und Prüfstand](LevelBox/STUDIO_UPDATE_DE.md) · [Installation](LevelBox/README_DE.md) · [Unreal-Implementierungsplan](LevelBox/UNREAL_IMPLEMENTIERUNGSPLAN_DE.md)
 
-Diese interne Windows-Vorschau enthält das Editor-Plugin, Projektinhalte und den Generator. Vorhandene Projekte vor dem Zusammenführen sichern. Für einen unabhängigen Test zuerst ein separates UE-5.9-Projekt verwenden.
+Diese Windows-Vorabversion enthält das Editor-Plugin, Projektinhalte und den Generator. Vorhandene Projekte vor dem Zusammenführen sichern. Für einen unabhängigen Test zuerst ein separates UE-5.9-Projekt verwenden.
 
 1. Content, Plugins und LevelBox neben die .uproject kopieren. Die Unreal-Inhalte unter /Game/LevelBox belassen. Node.js ab 20 im PATH bereitstellen.
 2. Level Box Studio, Python Editor Script Plugin, Editor Scripting Utilities, Web Browser Widget, PCG und Procedural Mesh Component aktivieren. Den Editor neu starten.

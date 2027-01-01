@@ -52,7 +52,7 @@ function preview(m, scene) {
   }
   const dot=(x,y,r,c)=>{for(let i=-r;i<=r;i++)for(let j=-r;j<=r;j++) put(x+i,y+j,...c)}
   for(const s of scene.Sockets)if(s.SocketName==='Base'){
-    const tree=s.Slot==='tree'
+    const tree=s.Slot==='tree'||s.Slot==='palm'
     dot(toX(s.Position.X),toPx(s.Position.Y),tree?1:2,tree?[47,95,72]:[244,193,118])
   }
   for(const r of scene.Routes)if(r.Kind!=='river'){
@@ -155,7 +155,7 @@ for (const s of packet.Sockets) {
 const counts={tiles:boundsOf(m).count,lights:packet.Lights.length,plots:m.objects.filter(o=>isPlot(o.kind)).length,trees:0,buildings:0,routes:m.routes.length,triangles:0}
 for(const s of packet.Sockets) {
   if(s.SocketName==='WalkConnection')s.Size={X:0,Y:0,Z:0}
-  if(s.SocketName==='Base')counts[s.Slot==='tree'?'trees':'buildings']++
+  if(s.SocketName==='Base')counts[s.Slot==='tree'||s.Slot==='palm'?'trees':'buildings']++
 }
 for(const layer of packet.Surfaces)counts.triangles+=Buffer.from(layer.Buffer,'base64').length/48
 writeFileSync(dir+'/Map.levelbox.json',JSON.stringify(m))

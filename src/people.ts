@@ -126,16 +126,31 @@ export class WalkMap {
         z1 = this.zCell(p.z + r)
       for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) draw(z * this.cols + x, this.xCoord(x), this.zCoord(z))
     }
-    for (const { a, b, width, stairs, crossing } of access.spans) {
+    // A round cap from the neighbouring segment must not paint a shortcut
+    // across an impassable bank. Prefer the actual interior of the span.
+    const steepCells = new Set<number>()
+    for (const { a, b, width, stairs, crossing, route } of access.spans) {
       const dx = b.x - a.x,
         dz = b.z - a.z,
         len = Math.hypot(dx, dz)
       if (!len) continue
       const radius = Math.max(1.7, width * 0.5)
+      // Automatic stairways need space for a 25 cm tread per 17 cm rise.
+      // Explicitly designed stairways and dedicated bridge decks keep their profile.
+      const tooSteep = route.kind==='foot' && route.stairs!=='manual' &&
+        Math.abs(b.y-a.y) > len * .17/.25
       paint(a, len + radius, (i, x, z) => {
         const fraction = ((x - a.x) * dx + (z - a.z) * dz) / (len * len)
         const u = clamp(fraction)
         if (Math.hypot(x - a.x - u * dx, z - a.z - u * dz) > radius) return
+        if (fraction !== u && steepCells.has(i)) return
+        if (tooSteep) {
+          if (fraction === u) {
+            steepCells.add(i)
+            this.cost[i]=0
+          }
+          return
+        }
         const y = lerp(a.y, b.y, u)
         if (this.cost[i] && (fraction < 0 || fraction > 1 || this.floor[i] > y + 0.6)) return
         this.stairs[i] = stairs ? 1 : 0

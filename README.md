@@ -1,14 +1,23 @@
-# Level Box 0.12 Preview 2
+# Level Box 0.13.0
 
 [Webeditor starten](https://fractalcorestudio.github.io/LevelBox/) · [Unreal Studio für UE 5.9](Unreal/UE59/README.md) · [Roadmap](ROADMAP.md)
 
 Level Box ist ein 2D- und 3D-Karteneditor für Level-Blockouts. Öffne den Editor im Browser oder lade [LevelBox.html](LevelBox.html) für die Offline-Nutzung herunter. Die Anwendung benötigt WebGL 2 und speichert Entwürfe lokal im Browser.
 
+## Neu in 0.13.0
+
+[Alle Downloads](https://github.com/FractalCoreStudio/LevelBox/releases/tag/v0.13.0) · Vorabversion für den Webeditor und Unreal Engine 5.9 unter Windows. Die Abnahme in einem frischen Unreal-Projekt, Cook und Packaging stehen aus.
+
+- **Gewässer → Strand** erzeugt eine editierbare Bézierkurve an der Küste. Mit dem gelben Griff änderst du die Landbreite, mit dem blauen die Flachwasserzone. Die Wassertiefe lässt sich pro Anker einstellen. Neue Inseln bieten Palmen und Mischwald.
+- **Detailmodus** neben dem Kartennamen öffnet den ersten lokalen Arbeitsbereich für Gebäude, Händler, Ausstattung und Queststationen.
+- **Personenmenü → Buslinien** ordnet die Halte und erstellt die Rückfahrt. Fußgänger, Radfahrer und Fahrzeuge reagieren auf Hindernisse und geschlossene Bahnschranken. Eine vereinfachte Simulation regelt Einfahrt und Bremsweg.
+- Neue Tunnel können einer Bézierkurve folgen. Auch Gehwegecken, Zebrastreifen, Bahnsteige und Zugänge wurden überarbeitet. Autos werden für das Zeichnen zusammengefasst.
+
 ## Lindenhafen testen
 
-Im Unreal-Studio auf den Kartennamen klicken und **Lindenhafen testen** wählen. Über **Zurück zum Projekt** den Test beenden. Im Personenmenü **Mitfahren → Bus** wählen und eine Strecke anklicken. **H** meldet den Haltewunsch an, **E** steigt am Halt aus. Die Simulation läuft im Editor. Das platzierte Unreal-Level übernimmt die Geometrie und die Lichtquellen.
+Im Unreal-Studio auf den Kartennamen klicken und **Lindenhafen testen** wählen. Über **Zurück zum Projekt** den Test beenden. Im Personenmenü **Mitfahren → Bus** wählen und eine Strecke anklicken. **F** wechselt zwischen Sitzen und Stehen, **H** meldet den Haltewunsch an, **E** steigt am Halt aus. Die Simulation läuft im Editor. Das platzierte Unreal-Level übernimmt die Geometrie und die Lichtquellen.
 
-[Download der eigenständigen Testkarte](https://github.com/FractalCoreStudio/LevelBox/releases/download/v0.12.0-preview.2/LevelBox-Verkehrstest.html) · [Kartenprojekt](Unreal/UE59/LevelBox/Examples/Lindenhafen.levelbox.json) · [Steuerung und Grenzen](Unreal/UE59/LevelBox/VERKEHRSTEST_DE.md)
+[Download der eigenständigen Testkarte](https://github.com/FractalCoreStudio/LevelBox/releases/download/v0.13.0/LevelBox-Verkehrstest.html) · [Kartenprojekt](Unreal/UE59/LevelBox/Examples/Lindenhafen.levelbox.json) · [Steuerung und Grenzen](Unreal/UE59/LevelBox/VERKEHRSTEST_DE.md)
 
 Die untere Kurvenleiste wechselt zwischen Ankern. **Enter** am Endpunkt öffnet die Anschlussoptionen. Beim Zeichnen schließt **Enter** die Linie ab. Die Rücktaste entfernt einen einzelnen Anker. Shift rastet in Schritten von 45 Grad ein.
 
@@ -32,7 +41,7 @@ Ein Bahnhof folgt seinem Gleis. Bei einer engen Kurve kürzt sich der Bahnsteig.
 
 Unter **Weitere Strecken** kannst du benachbarte Linien zum gemeinsamen Halt hinzufügen. Bei mehrgleisigen Bahnhöfen verbindet eine Unterführung die Zugänge. Der gemeinsame Halt ist ein Umstieg. Züge wechseln die Strecke nur über eine Gleisverbindung. **Umfeld anlegen** ergänzt Zuweg mit automatischen Stufen, Parkplatz oder Bushalt an geeigneten Stellen. Ein von Hand veränderter Zuweg wird unabhängig vom Gebäude bearbeitet.
 
-- **Wasser → Hafen** am flachen Ufer wählen und ins freie Wasser ziehen. Ein Klick sucht eine Richtung. Je nach Platz entstehen Hauptsteg, Kai, Seitenstege und Wellenbrecher. Mit **V** Segmente einzeln ändern. In der Simulation fahren Schiffe auf freien geraden Wasserabschnitten. An- und Ablegemanöver sind noch offen.
+- **Wasser → Hafen** am flachen Ufer wählen und ins freie Wasser ziehen. Ein Klick sucht eine Richtung. Je nach Platz entstehen Hauptsteg, Kai, Seitenstege und Wellenbrecher. Mit **V** Segmente einzeln ändern. Schiffe planen um Inseln, Ufer und Stege herum. Brücken gelten als gesperrt. Dynamisches Ausweichen zwischen Schiffen und Hafenmanöver stehen noch aus.
 - **Flüsse** mit Bach, Fluss oder Strom als Ausgangsprofil bearbeiten. Zurück und Weiter wechseln den aktiven Anker. Nur sein Breitenpaar ist sichtbar. Alt beim Ziehen des türkisen Griffs verteilt die Breitenänderung auf bis zu zwei Nachbarn je Seite.
 - **Inseln** zeigen beim Zeichnen mit dem Stift ab drei Punkten eine Vorschau. Der Haken unter der Insel übernimmt den Entwurf. Esc verwirft ihn.
 - **Topografie** ist die Standardansicht. **Whitebox Farbe** trennt Natur, Wasser, Bebauung und Verkehr. Natur, Whitebox und Verkehr bleiben wählbar.
@@ -42,7 +51,7 @@ Unter **Weitere Strecken** kannst du benachbarte Linien zum gemeinsamen Halt hin
 
 1. **Startfläche wählen.** Öffne oben links das Menü neben dem Kartennamen und wähle „Leere Karte“. Alternativ wähle rechts Küste, Tal oder Berge. Schalte „Straßen & Gebäude“ aus, wenn du nur Gelände erzeugen willst. „Neu generieren“ ersetzt den Entwurf und lässt sich rückgängig machen. Bleiben alle Parameter unverändert, verwendet der Generator einen neuen Seed.
 2. **Formen.** Hebe mit dem Gelände-Werkzeug Hügel an, senke Flächen ab oder ebne sie auf die Höhe des ersten Pinselpunkts. Seen und Flüsse schneiden das Gelände bis unter den gemeinsamen Wasserspiegel. Verwende den Waldpinsel für Baumgruppen.
-3. **Erschließen.** Wähle Straße oder Gleise. Ein Klick setzt einen Anker. Halte die Maustaste beim Setzen gedrückt und ziehe, um die Kurve zu formen. Mit Enter, Doppelklick oder „Linie abschließen“ bestätigst du den Verlauf. Esc bricht ab. Die Option „Bebauung“ platziert beim Abschließen einer Straße auf geeigneten Grundstücken Häuser oder Läden. Brücken entstehen bei niedrigen Ufer- und Wasserabschnitten. Beim Tunnel setzt du nur die beiden Portale.
+3. **Erschließen.** Wähle Straße oder Gleise. Ein Klick setzt einen Anker. Halte die Maustaste beim Setzen gedrückt und ziehe, um die Kurve zu formen. Mit Enter, Doppelklick oder „Linie abschließen“ bestätigst du den Verlauf. Esc bricht ab. Die Option „Bebauung“ platziert beim Abschließen einer Straße auf geeigneten Grundstücken Häuser oder Läden. Brücken entstehen bei niedrigen Ufer- und Wasserabschnitten. Beim Tunnel kannst du eine Gerade oder eine Bézierkurve wählen.
 4. **Platzieren.** Klicke für einzelne Gebäude, Bäume, Plätze und Haltestellen. Zeichne Stege vom Land ins Wasser. Mit V wechselst du zur Auswahl. Klicke ein Objekt an, ändere seine Maße, ziehe es oder entferne es mit Entf. R dreht platzierbare Objekte um 45 Grad.
 5. **Prüfen.** Ziehen mit der rechten Maustaste dreht die 3D-Ansicht. Wenn du außerhalb der Karte auf dem freien Raster zu ziehen beginnst, verschiebst du die Kamera mit jedem Werkzeug. Begonnene Linien bleiben erhalten. Auf der Karte funktioniert das auch mit der mittleren Maustaste oder Leertaste und Ziehen. Das Mausrad zoomt. 0 passt die Karte ein. Die 2D-Ansicht hilft beim präzisen Zeichnen. Der Straßenfang richtet Punkte an Enden und Fahrbahnmitten aus. Der Rasterfang lässt sich separat aktivieren. Auf kleinen Bildschirmen öffnen die Regler oben rechts die Werkzeugoptionen. Ein Tipp auf die Karte schließt sie.
 6. **Sichern.** Die letzte bearbeitete Karte wird lokal im Browser abgelegt. Jeder neue Entwurf belegt denselben Speicherplatz. Für getrennte Projekte verwende **Strg+S** oder **Exportieren → Projektdatei**. Die JSON-Datei öffnest du über das Kartenmenü. Die Rückgängig-Historie gilt für die aktuelle Sitzung. Beim Öffnen als lokale Datei kann der Browser die Speicherung einschränken.
@@ -65,11 +74,11 @@ Die zweite Leiste folgt links der aktiven Kategorie. Auf kleinen Bildschirmen si
 
 ## Tunnel durch einen Berg
 
-1. Öffne **L → Tunnel**. Klicke am Fuß des Berges auf festes Land für Portal A. Auf der anderen Seite setzt du mit dem zweiten Klick Portal B. Alternativ ziehst du einmal von A nach B. Der Editor erzeugt eine gerade Röhre mit gleichmäßiger Steigung. Dreh die Ansicht mit der rechten Maustaste oder wechsle zwischendurch in 2D, um die Rückseite zu erreichen.
+1. Öffne **L → Tunnel**. Wähle **Bézier** und ziehe beim Setzen der Anker für einen gekrümmten Verlauf. Mit **Enter** abschließen. Für einen direkten Verlauf wähle **Gerade**. Klicke am Fuß des Berges auf festes Land für Portal A. Auf der anderen Seite setzt du mit dem zweiten Klick Portal B. Alternativ ziehst du einmal von A nach B. Der Editor erzeugt eine gerade Röhre mit gleichmäßiger Steigung. Dreh die Ansicht mit der rechten Maustaste oder wechsle zwischendurch in 2D, um die Rückseite zu erreichen.
 2. **X** schaltet die Röntgenansicht ein und aus. Beim Start des Werkzeugs ist sie aktiv. Die türkise Linie zeigt die Achse des Tunnels durch den Berg. Mit **V** kannst du sie auch unter dem Gelände anklicken. Ziehe A oder B zum Versetzen. Der Längsschnitt zeigt die Steigung und die maximale Höhe des Geländes über dem Scheitel der Röhre. Bei fehlender Überdeckung erscheint ein Hinweis.
 3. **Ab A gehen** und **Ab B gehen** versetzen dich an den jeweiligen Eingang. Bewege dich mit WASD und kehre mit Esc zum Bearbeiten zurück.
 
-Der Editor schneidet die Durchbrüche in die 3D-Geometrie. GLB und die Szenendateien für Unreal enthalten diese Flächen. Das R16-Höhenfeld enthält nur die Oberfläche des Berges. Die Verkehrsvorschau behandelt die Röhre als eigenes Bauwerk ohne automatische Verkehrsverbindung zu anderen Straßen. Ältere Projekte mit zusätzlichen Tunnelpunkten behalten ihre Linienführung.
+Der Editor schneidet die Durchbrüche in die 3D-Geometrie. GLB und die Szenendateien für Unreal enthalten diese Flächen. Das R16-Höhenfeld enthält nur die Oberfläche des Berges. Die Portale können an passende Straßen- oder Gleisenden einrasten. Ältere Projekte mit zusätzlichen Tunnelpunkten behalten ihre Linienführung.
 
 ## Inselgenerator
 

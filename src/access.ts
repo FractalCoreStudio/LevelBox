@@ -14,6 +14,7 @@ import {
 import { type Junction, type Track, shift, atDistance, isBridge, crossingApproach } from './network'
 import { pathProfile } from './paths'
 import { footprint, isBuilding } from './planning'
+import { frontageLip, parkingHeight, asphaltLift, type Lip } from './connections'
 
 export type GroundPoint = Point & { y: number }
 export type WalkSpan = {
@@ -36,7 +37,7 @@ export type Entrance = {
   route?: Route
   length: number
 }
-export type Access = { doors: Map<Item, Entrance>; spans: WalkSpan[] }
+export type Access = { doors: Map<Item, Entrance>; spans: WalkSpan[]; frontages:Map<Item,Lip> }
 export const facade = (o: Item) => ['shop', 'tower', 'house'].includes(o.kind)
 const wallAngles = { front: 0, right: -Math.PI / 2, back: Math.PI, left: Math.PI / 2 }
 function entry(m: Project, o: Item, face: keyof typeof wallAngles, percent = o.doorOffset ?? 0): Entrance {
@@ -60,6 +61,7 @@ export function walkAccess(
   paths?: Map<Route, ReturnType<typeof pathProfile>['profile']>,
 ): Access {
   const doors = new Map<Item, Entrance>(),
+    frontages = new Map<Item,Lip>(),
     spans: WalkSpan[] = []
   for (const route of m.routes) {
     if (route.kind === 'foot' || route.kind === 'pier') {
@@ -116,7 +118,20 @@ export function walkAccess(
   const lots = m.objects.filter(isBuilding)
   const roads = m.routes.filter((r) => r.kind === 'road' || r.kind === 'rail')
   for (const o of lots) {
-    if (o.kind === 'parking') continue
+    if (o.kind==='parking'||(o.kind==='stop'&&o.attached)) {
+      const lip=frontageLip(o,tracks,junctions)
+      if(!lip)continue
+      frontages.set(o,lip)
+      const walk=bands(lip.road,lip.side).find(b=>b.kind==='foot')
+      if(!walk)continue
+      const center=shift(atDistance(tracks.get(lip.road)!,lip.at),lip.side*(walk.offset+1.5))
+      const link={x:center.x,z:center.z,y:lip.y}
+      const ent=entry(graded,o,'front',0)
+      ent.door.y=o.kind==='parking'?parkingHeight(graded,o,lip,0,o.d/2):lip.y
+      const step={x:lip.x,z:lip.z,y:lip.y+(o.kind==='parking'?asphaltLift:0)}
+      doors.set(o,{...ent,step,link,route:lip.road,length:dist(ent.door,step)+dist(step,link)})
+      continue
+    }
     const limit = (o.kind==='station'?65:42) + Math.hypot(o.w, o.d) / 2
     const nearby = spans.filter(
       (s) => !s.crossing && !s.elevated && !s.stairs && Math.abs(o.x - s.a.x) < limit && Math.abs(o.z - s.a.z) < limit,
@@ -184,5 +199,5 @@ export function walkAccess(
     }
     doors.set(o, chosen)
   }
-  return { doors, spans }
+  return { doors, spans, frontages }
 }

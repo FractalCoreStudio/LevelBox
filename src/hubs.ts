@@ -30,7 +30,7 @@ function stationSpan(r: Route, t: Track, center: number, width: number, nodes: J
   const first = center - width / 2, last = center + width / 2
   return ![atDistance(t, first), ...t.filter(p => p.length > first && p.length < last), atDistance(t, last)].some(b => {
     const drift = (b.z - a.z) * Math.cos(a.angle) - (b.x - a.x) * Math.sin(a.angle)
-    return isBridge(r, b) || Math.abs(drift) > .84 || Math.abs(b.y - a.y) > 1.25
+    return isBridge(r, b) || Math.abs(drift) > .11 || Math.abs(b.y - a.y) > Math.max(1.25,width*.052)
   })
 }
 
@@ -38,6 +38,7 @@ function stationSpan(r: Route, t: Track, center: number, width: number, nodes: J
 // the original control handles editable. A later spline edit reapplies the fit.
 function boardingTrack(m:Project,r:Route,t:Track,p:Point,width:number,nodes:Junction[]) {
   const len=t.at(-1)!.length, pad=width/2+2
+  if(len<width+2)return
   const at=clamp(fraction(r,p)*len,pad,len-pad)
   const reach=pad+Math.max(7,r.w*.45)
   const left=Math.max(0,at-reach),right=Math.min(len,at+reach)
@@ -47,7 +48,7 @@ function boardingTrack(m:Project,r:Route,t:Track,p:Point,width:number,nodes:Junc
   const drift=(q:Point)=>(q.z-a.z)*dx-(q.x-a.x)*dz
   if(t.every(q=>q.length<left||q.length>right||Math.abs(drift(q))<.035))return r
   const blend=Math.max(16,r.w*1.6)
-  if(nodes.some(j=>j.links.some(l=>l.route===r&&l.at>left-blend&&l.at<right+blend)))return
+  if(nodes.some(j=>!j.links.some(l=>l.route.yard)&&j.links.some(l=>l.route===r&&l.at>left-blend&&l.at<right+blend)))return
   const points:Point[]=[]
   let inserted=false,original=0
   const add=(q:Point)=>{
@@ -77,12 +78,15 @@ function boardingTrack(m:Project,r:Route,t:Track,p:Point,width:number,nodes:Junc
 
 export function alignPlatforms(m:Project,nodes:Junction[]) {
   for(const o of m.objects){
-    const r=stationOwner(m,o)
-    if(o.kind!=='station' || !r)continue
-    const t=roadProfile(m,r)
-    if(t.length<2||t.at(-1)!.length<16)continue
-    const next=boardingTrack(m,r,t,o,Math.min(o.w,t.at(-1)!.length-4),nodes)
-    if(next&&next!==r)r.points=next.points
+    if(o.kind!=='station')continue
+    for(const r of m.routes){
+      if(r.kind!=='rail'||!r.id||r.yard||!(o.attached===r.id||o.lines?.includes(r.id)))continue
+      const t=roadProfile(m,r),len=t.at(-1)!.length
+      if(t.length<2||len<11)continue
+      const width=o.attached===r.id?Math.min(o.w,len-4):platformBerth(r,len,o).width
+      const next=boardingTrack(m,r,t,o,width,nodes)
+      if(next&&next!==r)r.points=next.points
+    }
   }
 }
 
@@ -104,7 +108,7 @@ function fit(m:Project,r:Route,t:Track,p:Point,w:number,d:number,side:number, no
     if([-1,-.5,.5,1].some(v=>{
       const b=atDistance(t,center+v*width/2)
       const drift=(b.z-a.z)*Math.cos(a.angle)-(b.x-a.x)*Math.sin(a.angle)
-      return Math.abs(drift)>.84 || Math.abs(b.y-a.y)>1.25
+      return Math.abs(drift)>.11 || Math.abs(b.y-a.y)>Math.max(1.25,width*.052)
     }))continue
     return {...site,w:width}
   }
@@ -202,6 +206,12 @@ export function syncHubs(m:Project,prev?:Project) {
       !m.objects.some(q=>q!==o&&isBuilding(q)&&overlaps(q,opposite))
     const allowed=connections(m,o)
     if(o.lines?.some(id=>!allowed.some(a=>a.id===id)))return 'Anschluss zu weit entfernt. Löse zuerst die Streckenverbindung.'
+    for(const line of allowed.filter(a=>o.lines?.includes(a.id!))){
+      const profile=roadProfile(m,line)
+      const {width,center}=platformBerth(line,profile.at(-1)!.length,o)
+      if(width<8||!stationSpan(line,profile,center,width,[]))
+        return 'Die angeschlossene Strecke braucht am Bahnsteig einen freien Abschnitt an Land.'
+    }
     for(let i=0;i<(o.extra??0);i++){
       const branch=siding(m,o,r,t,i)
       if(!branch || m.routes.length>=1000)return 'Kein freier Platz für das Zusatzgleis. Mehr Anlauf an beiden Enden oder seitlichen Abstand lassen.'
@@ -222,7 +232,7 @@ export function syncHubs(m:Project,prev?:Project) {
   return ''
 }
 
-export type Bay={x:number;z:number;y:number;angle:number;length:number;depth:number;hall?:boolean}
+export type Bay={x:number;z:number;y:number;angle:number;length:number;depth:number;hall?:boolean;route:Route;side:number}
 // The outside edge of each connected line gets a separate boarding platform.
 export function bays(m:Project,o:Item,tracks:Map<Route,Track>) {
   const result:Bay[]=[]
@@ -237,8 +247,9 @@ export function bays(m:Project,o:Item,tracks:Map<Route,Track>) {
     const outside=r.yard&&r.id==='y'+o.id+((o.extra??1)-1)
     const hall=!!(outside||(opposite&&!o.extra))
     const depth=hall?6.5:4.1
-    const q=shift(p,side*(edgeWidth(r,side)+depth/2+.18))
-    const bay={x:q.x,z:q.z,y:q.y,angle:q.angle+(side>0?Math.PI:0),length,depth,hall}
+    const lane=side===1?r.right:r.left
+    const q=shift(p,side*(edgeWidth(r,side)+depth/2+(lane&&lane!=='none'?.7:.18)))
+    const bay={x:q.x,z:q.z,y:q.y,angle:q.angle+(side>0?Math.PI:0),length,depth,hall,route:r,side}
     const lot:Item={...bay,w:length,d:depth,h:4,kind:'station',style:0}
     if(!stationGround(m,lot)||m.objects.some(v=>v!==o&&isBuilding(v)&&overlaps(v,lot,.1))||
       m.routes.some(v=>v!==r&&conflicts(lot,v,m)))continue
@@ -246,6 +257,8 @@ export function bays(m:Project,o:Item,tracks:Map<Route,Track>) {
   }
   return result
 }
+import {frontageLip} from './connections'
+import {analyzeNetwork} from './network'
 function freeLot(m:Project,o:Item) {
   if(!onMap(m,o.x,o.z)||height(m,o.x,o.z)<1)return false
   for(const u of [-1,1])for(const v of [-1,1]){
@@ -265,8 +278,11 @@ export function amenity(m:Project,o:Item,type:Amenity) {
       (type==='walk' && m.routes.some(v=>v.accessFor===o.id)))return true
   const targets=m.routes.filter(r=>r.kind==='road'||(type==='walk' && r.kind==='foot' && !r.accessFor))
     .filter(r=>nearest(o,r).d<150).sort((a,b)=>nearest(o,a).d-nearest(o,b).d)
+  const tracks=new Map<Route,Track>()
+  if(type!=='walk')for(const r of m.routes)if(r.kind==='road'||r.kind==='rail')tracks.set(r,roadProfile(m,r))
+  const nodes=tracks.size?analyzeNetwork(tracks,m.settings.size/1000).junctions:[]
   for(const r of targets){
-    const t=roadProfile(m,r),len=t.at(-1)!.length
+    const t=tracks.get(r)??roadProfile(m,r),len=t.at(-1)!.length
     const side=railSide(r,o),origin=fraction(r,o)*len
     const w=halt?14:clamp(o.w*.8,18,38),d=halt?5:15
     for(const delta of [0,1,-1,2,-2,3,-3,4,-4]){
@@ -307,7 +323,9 @@ export function amenity(m:Project,o:Item,type:Amenity) {
         taxi:type==='taxi'||undefined,offset:halt?p.y-height(m,x,z)-.82:undefined,
         label:halt?(type==='taxi'?'Taxistand':'Bushalt')+' · '+(o.label??'Bahnhof'):undefined,
         x,z,w,d,h:type==='bus'?5:1,attached:r.id,style:.5,parent:o.id}
-      if(!freeLot(m,lot))continue
+      const lip=frontageLip(lot,tracks,nodes)
+      if(!lip||!freeLot(m,lot))continue
+      if(halt)lot.offset=lip.y-1-height(m,x,z)
       m.objects.push(lot)
       return true
     }

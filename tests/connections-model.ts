@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import {lindenhafen} from './lindenhafen.mjs'
+import {readProject} from '../src/files'
+import {frontageLip} from '../src/connections'
 import { type Route, generate, initial, edgeWidth, height, STEP, N, dist } from '../src/model'
 import { build } from '../src/geometry'
 import { amenity } from '../src/hubs'
@@ -47,4 +50,32 @@ for(const p of hilly.paths.get(bike)!)for(const u of [-2,0,2]){
   gap=Math.max(gap,delta)
 }
 console.log({clip,gap})
+assert(clip<.01&&gap<.4)
 assert.equal(pathProfile(m,bike).steps,0)
+
+const city=readProject(lindenhafen), site=build(city)
+const positions=(site.root.getObjectByName('buildings') as import('three').Mesh).geometry.attributes.position
+function vertex(x:number,y:number,z:number){
+  for(let i=0;i<positions.count;i++)if(Math.hypot(positions.getX(i)-x,positions.getY(i)-y,positions.getZ(i)-z)<.001)return true
+  return false
+}
+for(const o of city.objects.filter(o=>o.kind==='stop'||o.id==='ov1znqmx5zh')){
+  const entrance=site.access.doors.get(o)!,q=site.access.frontages.get(o)!
+  assert(entrance.link&&q&&entrance.face==='front'&&entrance.route?.id===o.attached)
+  assert.equal(entrance.link.y,q.y)
+  assert(dist(entrance.step,q)<.001)
+  if(o.kind==='stop'){
+    assert.equal(entrance.door.y,q.y)
+    if(o.id==='haven')assert(Math.abs(q.y-10.95621)<.001)
+    if(o.id==='square')assert(Math.abs(q.gap-2.8)<.001)
+    assert(vertex(q.x,q.y,q.z),'missing stop apron at '+o.label)
+  }else{
+    const slope=Math.abs(entrance.step.y-entrance.door.y)/q.gap
+    assert(slope<.081)
+    assert(vertex(q.x+2.6,q.y+.035,q.z)&&vertex(q.x+2.6,entrance.door.y,entrance.door.z))
+    console.log('Hbf driveway',slope*100,'%')
+  }
+}
+const nearCrossing={...city.objects.find(o=>o.id==='haven')!,x:100}
+assert(!frontageLip(nearCrossing,site.tracks,site.junctions))
+console.log('Lindenhafen stop plates, parking aisle, pedestrian sockets and junction clearance OK')

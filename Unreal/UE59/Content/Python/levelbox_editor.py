@@ -239,7 +239,7 @@ def rebuild(owner, data=None):
     rules, alts, overrides = [dict(get(k)) for k in ('SlotMeshes','Alternates','ObjectOverrides')]
     hidden, original = set(get('HiddenSlots')), set(get('NativeSizeSlots'))
     native = get('NativeRoads') and any(r['Kind']=='road' for r in data['Routes'])
-    generated_assets = {'station', 'parking', 'bench', 'lamp', 'signpost', 'stop',
+    generated_assets = {'palm', 'station', 'parking', 'bench', 'lamp', 'signpost', 'stop',
                         'house', 'shop', 'tower', 'konbini', 'fuel', 'plaza'}
     detailed_surfaces = {s.get('OwnerId') for s in data['Surfaces'] if s['Layer'] in generated_assets and s.get('OwnerId')}
     use_platform = set()
@@ -253,7 +253,7 @@ def rebuild(owner, data=None):
         if anchor in anchors:
             anchor += '/'+str(i)
         anchors[anchor] = T(location=p,rotation=R(yaw=yaw))
-        if slot in hidden or s['SocketName'] not in ('Base','Side','Parking'):
+        if slot in hidden or (slot == 'palm' and 'tree' in hidden) or s['SocketName'] not in ('Base','Side','Parking'):
             continue
         mesh = overrides.get(key) if s['SocketName']=='Base' else None
         if not mesh and (int(s['Seed']) ^ get('VariantSeed')) & 1:
@@ -270,7 +270,7 @@ def rebuild(owner, data=None):
             if s['SocketName'] != 'Base':
                 continue
             mesh, finish = cube, 'Chalk'
-            if slot == 'tree':
+            if slot in ('tree', 'palm'):
                 mesh, finish = u.load_asset(ROOT+'Meshes/SM_LB_Zelkova'), ''
             elif slot in ('house','shop','tower'):
                 mesh,finish=u.load_asset(ROOT+'Meshes/SM_LB_'+dict(house='Courtyard',shop='Shophouse',tower='Midrise')[slot]),''

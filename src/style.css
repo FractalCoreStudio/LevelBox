@@ -2067,3 +2067,34 @@ body:has(#notice:not(:empty)) #legend {visibility:hidden}
 #inspector .lb-discover {display:flex;gap:6px;margin-bottom:8px}
 #inspector .lb-discover button {flex:1;min-width:0;font-size:11px;padding:4px;white-space:nowrap}
 #inspector .lb-discover button[aria-pressed=true]{color:var(--green);border-color:var(--green)}
+
+/* Compact viewport docks share the map camera's center when the inspector is docked. */
+header [data-a="local-design"] {flex-shrink:0}
+header [data-a="local-design"] + #saved {margin-left:0}
+@media (min-width:700px) {
+  #viewbar,#curvebar {left:var(--center,50%)}
+  #curvebar {bottom:78px}
+}
+@media (min-width:700px) and (max-width:859px) {
+  main:has(#inspector.open) :is(#viewbar,#curvebar,#train-hud,#legend:not(:empty)) {
+    left:calc((100vw - var(--width) + 82px) / 2);
+  }
+  #inspector.open {max-height:calc(100% - 78px)}
+}
+@media (max-width:699px) {
+  /* Bottom stack from the edge: tools, context actions, zoom and curve actions. */
+  #viewbar {bottom:119px}
+  #curvebar {bottom:169px}
+  main #train-hud,
+  main:has(#curvebar:not([hidden])) #train-hud,
+  main #curvebar:not([hidden]) ~ #train-hud {left:50%;top:112px;bottom:auto}
+  main:has(#inspector.open) :is(#train-hud,#legend,#help) {display:none}
+  main #inspector.open {max-height:calc(100% - 185px)}
+  main:has(#curvebar:not([hidden])) #inspector.open {max-height:calc(100% - 235px)}
+}
+@media (max-width:360px) {
+  main:has(#inspector.open) #compass {display:none}
+  header #modes button {padding-inline:4px}
+  header #modes {gap:0}
+  #tools .ico {min-width:27px}
+}

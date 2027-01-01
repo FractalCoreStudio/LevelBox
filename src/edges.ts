@@ -22,7 +22,7 @@ export function sideGap(j: Junction, r: Route, a: Node3, b: Node3, side: number)
     return side * ((q.z - j.z) * Math.cos(a.angle) - (q.x - j.x) * Math.sin(a.angle)) > 0
   })
 }
-export type Corner = { route: Route; kind: string; points: Track }
+export type Corner = { route: Route; kind: string; points: Track; inner: Track; outer: Track }
 export function junctionArms(tracks: Map<Route, Track>, j: Junction) {
   return j.links.flatMap(({ route, at }) => {
     const t = tracks.get(route)!
@@ -53,33 +53,54 @@ export function fillet(start: Node3, end: Node3, a: number, b: number, reach: nu
 
 export const asphaltEdge = (r: Route, side: number) => r.w / 2 + (hasParking(r, side) ? 6.5 : 0)
 
+// A stub wholly inside a junction is not an extra approach. Preserve the editable
+// road graph and its chainages, but close both sides of the visible elbow.
+export function streetSeams(tracks:Map<Route,Track>,junctions:Junction[]){
+  return junctions.map(j=>{
+    if(j.continuation||j.links.length!==2||j.links.some(l=>l.route.kind!=='road'))return j
+    const arms=junctionArms(tracks,j)
+    if(arms.length!==2||arms[0].route===arms[1].route)return j
+    if(Math.cos(arms[0].angle-arms[1].angle)>.75)return j
+    return {...j,continuation:true}
+  })
+}
+
+// Generate each boundary from its own endpoints. Offsetting a centre curve
+// by a fixed width can invert the inner edge of a tight radius.
+export function streetRims(tracks:Map<Route,Track>,j:Junction){
+  const arms=junctionArms(tracks,j)
+  return arms.flatMap((a,i)=>{
+    const b=arms[(i+1)%arms.length]
+    if(a.route===b.route&&!j.continuation)return []
+    const theta=(b.angle-a.angle+2*Math.PI)%(2*Math.PI)
+    if(theta<.01||theta>(j.continuation?2*Math.PI-.01:Math.PI+.32))return []
+    function boundary(from:number,to:number){
+      const start=shift(a.p,a.dir*(asphaltEdge(a.route,a.dir)+from))
+      const end=shift(b.p,-b.dir*(asphaltEdge(b.route,-b.dir)+to))
+      return fillet(start,end,a.angle,b.angle,Math.min(dist(start,end)*.43,j.radius*.65))
+    }
+    return [{a,b,asphalt:boundary(0,0),curb:boundary(.7,.7),boundary}]
+  })
+}
+
 export function corners(tracks: Map<Route, Track>, junctions: Junction[]) {
   const curves: Corner[] = []
   for (const j of junctions) {
     if (!['junction', 'fork', 'exit'].includes(j.kind)) continue
-    const arms = junctionArms(tracks, j)
-    for (let i = 0; i < arms.length; i++) {
-      const a = arms[i],
-        b = arms[(i + 1) % arms.length]
-      if (a.route === b.route && !j.continuation) continue
-      const theta = (b.angle - a.angle + 2 * Math.PI) % (2 * Math.PI)
-      if (theta < 0.68 || theta > (j.continuation?Math.PI*2-.68:Math.PI+.2)) continue
-      const start = shift(a.p, a.dir * asphaltEdge(a.route, a.dir))
-      const end = shift(b.p, -b.dir * asphaltEdge(b.route, -b.dir))
-      const len = dist(start, end)
-      if (len < 0.1 || len > j.radius * 2.7) continue
-      const rim = fillet(start, end, a.angle, b.angle, Math.min(len * .43, j.radius * .65))
-      for (const lane of bands(a.route, a.dir)) {
-        const match = bands(b.route, -b.dir).find((v) => v.kind === lane.kind)
-        if (!match) continue
-        const from = lane.offset + 1.5 - asphaltEdge(a.route, a.dir)
-        const to = match.offset + 1.5 - asphaltEdge(b.route, -b.dir)
-        const points = rim.map((p, k) => shift(p, -lerp(from, to, k / (rim.length - 1))))
-        curves.push({
-          route: a.route,
-          kind: lane.kind,
-          points,
-        })
+    for (const {a,b,curb,boundary} of streetRims(tracks,j)) {
+      const first=bands(a.route,a.dir),last=bands(b.route,-b.dir)
+      let inner=curb,from=.7,to=.7
+      // The bike lane is always next to the kerb. If only one arm carries
+      // it, taper it into that same kerb. The footway shares the exact seam.
+      for(const kind of ['bike','foot']){
+        const left=first.some(v=>v.kind===kind),right=last.some(v=>v.kind===kind)
+        if(!left&&!right)continue
+        if(left)from+=3
+        if(right)to+=3
+        const outer=boundary(from,to)
+        const points=inner.map((p,k)=>({...p,x:(p.x+outer[k].x)/2,z:(p.z+outer[k].z)/2}))
+        curves.push({route:left?a.route:b.route,kind,points,inner,outer})
+        inner=outer
       }
     }
   }
