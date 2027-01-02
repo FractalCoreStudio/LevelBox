@@ -1,0 +1,40 @@
+dialog:has(.wp){width:min(918px,95vw);max-height:94dvh;padding:0;overflow:auto}
+dialog:has(.wp)>.content{padding:0;max-height:none;overflow:visible}
+.wp{display:grid;grid-template-columns:1fr minmax(290px,36%);border-top:1px solid var(--line);font-size:13px}
+.wp [hidden]{display:none!important}
+.wp-preview{padding:20px;display:grid;grid-template-rows:minmax(0,1fr) auto 42px;gap:10px;background:#14171a;min-width:0}
+.wp-preview,.wp-controls{height:min(64vh,600px)}
+.wp-map{display:flex;align-items:center;justify-content:center;min-height:0;border-radius:10px;background:#101416;overflow:hidden}
+.wp-map canvas{display:block;max-height:100%;max-width:100%;width:auto;height:auto}
+.wp-point{cursor:crosshair}
+.wp-stat{font-size:14px;color:var(--green);font-weight:650}
+.wp small,.landnote{font-size:12px;line-height:1.55;color:var(--muted)}
+.wp-controls{padding:12px 19px;overflow:auto;overscroll-behavior:contain}
+.wp-controls label,.wp-controls summary{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px}
+.wp-controls label.wp-range{display:grid;grid-template-columns:1fr auto;gap:2px;margin:12px 0}
+.wp-range input{grid-column:span 2;width:100%;accent-color:var(--green);appearance:auto;background:none}
+.wp-range output{color:var(--green);font-variant-numeric:tabular-nums}
+.wp-controls select,.wp-seed input,.wp-controls button{border:1px solid #ffffff20;background:#282c32;border-radius:7px;padding:7px 10px;font:inherit;color:inherit;appearance:auto}
+.wp-controls input[type=checkbox]{width:18px;height:18px;appearance:auto;accent-color:var(--green)}
+.wp-controls summary,.wp-controls .wp-enable{color:var(--green);font-weight:700;cursor:pointer;border-bottom:1px solid var(--line)}
+.wp-controls summary:after{content:'+'}
+.wp-controls details[open] summary:after{content:'−'}
+.wp-seed{display:flex;align-items:center;gap:5px}
+.wp-seed label{flex:1}
+.wp-seed input{width:84px}
+.wp-center{width:100%;margin:7px 0}
+.wp-controls button:hover{border-color:var(--green)}
+.wp footer{display:flex;gap:10px;align-items:center;grid-column:1/-1;border-top:1px solid var(--line);padding:16px 18px}
+.wp footer small{margin-right:auto;max-width:410px}
+.wp footer button{white-space:nowrap;margin:0}
+.wp footer button:disabled{opacity:.55}
+.wp-launch{display:grid;gap:7px;margin-bottom:12px}
+.wp-launch .action{margin:0;width:100%}
+.land-card,.landselect{display:grid;gap:8px;padding:12px;background:#b7f66a0a;border:1px solid #b7f66a25;border-radius:10px;margin:10px 0}
+.land-nodes{display:flex;align-items:end;gap:4px;overflow:auto;padding-bottom:4px}
+.land-nodes button{min-width:29px;flex:1;background:#ffffff16;border-radius:5px;font-size:12px;height:29px}
+.land-nodes.ridge{height:77px}
+.land-nodes.ridge button{height:calc(25px + var(--level) * .58)}
+.land-nodes button[aria-pressed=true]{background:var(--green);color:#18210f}
+.land-nodes button:hover{box-shadow:inset 0 0 0 1px var(--green)}
+@media(max-width:740px){.wp{display:block}.wp-preview{height:40dvh;padding:10px 15px}.wp-controls{height:32dvh}.wp footer{flex-wrap:wrap;padding:9px}.wp footer small{max-width:none;width:100%}}

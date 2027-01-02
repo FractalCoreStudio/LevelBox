@@ -56,7 +56,7 @@ try {
  await page.keyboard.press('Enter')
  const trail=(await read()).routes.find(r=>r.trail)
  assert(trail?.knots[1]?.incoming&&trail.points.length>4,'missing Bézier handle')
- await page.locator('[data-k="trail"]').selectOption('dirt')
+ await page.locator('label:has([data-k="trail"][value="dirt"])').click()
  assert((await read()).routes.some(r=>r.trail==='dirt'))
  await page.locator('[data-k="seats"]').evaluate(el=>el.click())
  assert.deepEqual(errors,[])

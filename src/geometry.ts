@@ -1,5 +1,5 @@
 import {cutouts,forZone,inside} from './landscape'
-import { asphaltLift, parkingHeight, type Lip } from './connections'
+import { parkingHeight, parkingMouthHalf, parkingPoint, parkingRamp, parkingStallRows, shopRows, type Lip, type ParkingMouth } from './connections'
 import { bays } from './hubs'
 import { fraction as routeFraction } from './planning'
 import { railSide, levelPlatforms } from './railway'
@@ -8,8 +8,11 @@ import { isPlot } from './model'
 import {riverCells} from './rivers'
 import {faceLamps,type Fixture} from './fixtures'
 import { boundsOf, onMap, plotsOf } from './model'
-import { asphaltEdge, bands, corners, streetRims, streetSeams, sideGap } from './edges'
+import { biomePalette, tileProfile } from './tiles'
+import {climateField} from './ecology'
+import { asphaltEdge, bands, corners, streetApproaches, streetRims, streetSeams, sideGap } from './edges'
 import { gradedSurface } from './grading'
+import { bridgeStructure, carriesBridge } from './bridges'
 import { arch, cuts, cutFace,daylightRuns } from './tunnels'
 import { walkAccess, facade, type Entrance } from './access'
 import { lanePlan, laneOffset } from './lanes'
@@ -21,14 +24,20 @@ import {
   parkingBays,
   shift,
   isBridge,
-  crossingApproach,
+  crossingSpan,
+  crossingBands,
+  crossingCurb,
+  levelCrossingApproaches,
+  sidewalkLift,
+  deckStrip,
+  clipDeck,
   type Node3,
   type Track,
   type Junction,
   type ClearSpan,
 } from './network'
 export { roadProfile, type Track } from './network'
-import type { Section } from './paths'
+import { pathEdge, roadCapSegments, type CycleCap, type Section } from './paths'
 import * as T from 'three'
 import {
   type Channel,
@@ -70,6 +79,8 @@ export const layers = {
 }
 export type Layer = keyof typeof layers
 export const layerOf = (e: Entity): Layer =>
+  'points' in e && e.shape ? (e.shape==='ridge'||e.shape==='beach'?'terrain':e.shape==='pond'?'water':
+    e.shape==='district'?'buildings':e.shape==='court'?'paths':'forest') :
   e.kind==='pier'?'harbor':e.kind === 'river'
     ? 'water'
     : e.kind === 'foot' || e.kind === 'bike'
@@ -188,6 +199,7 @@ class Batch {
   }
 }
 import {beachCells} from './beach'
+import {coastalMesh} from './coastal-mesh'
 function terrain(m: Project, land: Batch, water: Batch, survey=m, stations=new Map<Item,Landing[]>()) {
   const seed = m.settings.seed,
     rng = rand(seed)
@@ -197,6 +209,12 @@ function terrain(m: Project, land: Batch, water: Batch, survey=m, stations=new M
     wc: T.Color[] = []
   // Soft contact darkening near trunks and buildings.
   const {min,nx,north,nz}=boundsOf(m)
+  const climate=m.tiles?.settings&&Object.values(m.tiles.settings).some(o=>o.biome||o.landscape)
+    ?climateField(m,plot=>{
+      const options=m.tiles?.settings?.[plot.join(',')]
+      return options&&(options.biome||options.landscape)?tileProfile(options).biome:'temperate'
+    }):undefined
+  const biomeTint=color(0)
   const sand=new Float32Array(m.heights.length), tint=new Uint32Array(m.heights.length)
   for(const r of m.routes)if(r.kind==='river'&&r.shore&&r.shore!=='natural'){
     riverCells(m,r,(idx,offset)=>{
@@ -257,11 +275,19 @@ function terrain(m: Project, land: Batch, water: Batch, survey=m, stations=new M
         STEP
       const high = clamp((y + n * 14 - 27) / 80)
       const rock = clamp((slope - 0.8) * 0.82 + (y - 90) / 93 + n * 0.46)
-      const c = color(0x88a277)
-        .lerp(ink(0xc2c592), clamp(0.27 + 0.6 * n + 0.18 * q))
-        .lerp(ink(0x547966), clamp(high + q * 0.14 + n * 0.4))
-        .lerp(ink(0x858986), rock)
-        .lerp(ink(0xd0cec0), clamp((y + q * 12 - 85) / 108))
+      const {low,light,high:upland,rock:stone}=biomePalette.temperate
+      const mottling=clamp(0.27+0.6*n+0.18*q), highland=clamp(high+q*.14+n*.4)
+      const c = color(low).lerp(ink(light),mottling).lerp(ink(upland),highland).lerp(ink(stone),rock)
+      if(climate){
+        c.setRGB(0,0,0)
+        climate(x,z,(name,weight)=>{
+          const palette=biomePalette[name]
+          biomeTint.copy(ink(palette.low)).lerp(ink(palette.light),mottling)
+            .lerp(ink(palette.high),highland).lerp(ink(palette.rock),rock)
+          c.add(biomeTint.multiplyScalar(weight))
+        })
+      }
+      c.lerp(ink(0xd0cec0), clamp((y + q * 12 - 85) / 108))
         .lerp(ink(0xfaf8ed), clamp((y + n * 20 - 160) / 35))
       c.lerp(ink(0xe5d399), clamp((5.5 + q * 1.1 - y) / 3))
       c.lerp(ink(0xffedc3), clamp((2 - y) / 1.8))
@@ -321,18 +347,28 @@ function terrain(m: Project, land: Batch, water: Batch, survey=m, stations=new M
       }
     }
   }
+  const coast=coastalMesh(survey,m,(a,b,c,u,v,x,z,y,sand)=>{
+    const id=verts.length
+    const blend=(colors:T.Color[])=>colors[a].clone().lerp(colors[b],v===1?0:u/(1-v)).lerp(colors[c],v)
+    verts.push([x,y,z]);wv.push([x,0,z])
+    const ground=blend(cols)
+    if(y>=0&&sand)ground.lerp(ink(0xf1ca81),sand*.92)
+    cols.push(ground);wc.push(blend(wc))
+    return id
+  },face)
+  const side=(a:number,b:number)=>coast?coast.along(a,b,wall):wall(a,b)
   for(const [tx,tz] of plotsOf(m)){
     const x=tx*1000,z=tz*1000
     const l=!onMap(m,x-1000,z),r=!onMap(m,x+1000,z),up=!onMap(m,x,z-1000),down=!onMap(m,x,z+1000)
     const start=(tx+(m.tiles?.left??0))*N+(tz+(m.tiles?.top??0))*N*(nx+1)
     for(let j=0;j<N;j++)for(let i=0;i<N;i++){
       const a=start+j*(nx+1)+i,b=a+1,c=a+nx+1,d=c+1
-      face(a,c,b)
-      face(c,d,b)
-      if(!i && l)wall(a,c)
-      if(!j && up)wall(b,a)
-      if(i===N-1 && r)wall(d,b)
-      if(j===N-1 && down)wall(c,d)
+      if(coast)coast.draw(a)
+      else {face(a,c,b);face(c,d,b)}
+      if(!i && l)side(a,c)
+      if(!j && up)side(b,a)
+      if(i===N-1 && r)side(d,b)
+      if(j===N-1 && down)side(c,d)
     }
     land.quad([x-500,-49,z-500],[x+500,-49,z-500],[x+500,-49,z+500],[x-500,-49,z+500],0x443d35)
   }
@@ -768,32 +804,45 @@ function interchange(b:Batch,ends:Landing[]){
 }
 function parkingLot(b: Batch, m: Project, o: Item, lip?: Lip) {
   const { w, d } = o
+  const unit = 1000 / m.settings.size
   const cs = Math.cos(o.angle), sn = Math.sin(o.angle)
   const point = (u: number, v: number, lift: number): V => {
-    const x = o.x + cs * u - sn * v, z = o.z + sn * u + cs * v
+    const { x, z } = parkingPoint(o, u, v)
     return [x, parkingHeight(m,o,lip,u,v)+lift-.085, z]
   }
-  const asphalt = 0x494e51, paint = 0xf3ebd7
-  const strip = (u: number, v: number, width: number, depth: number, lift: number, col: number) => {
+  const asphalt = 0x596165, paint = 0xf3ebd7
+  const strip = (u: number, v: number, width: number, depth: number, lift: number, col: number, base?: number) => {
     const nx = Math.ceil(width / 1.8), nz = Math.ceil(depth / 1.8)
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
       const x = u - width / 2 + i * width / nx, end = x + width / nx
       const z = v - depth / 2 + j * depth / nz, last = z + depth / nz
       b.quad(point(x, z, lift), point(x, last, lift), point(end, last, lift), point(end, z, lift), col)
+      if (base === undefined) continue
+      const wall = (u0: number, v0: number, u1: number, v1: number) =>
+        b.quad(point(u1, v1, base), point(u0, v0, base), point(u0, v0, lift), point(u1, v1, lift), 0x9c9b91)
+      if (i === 0) wall(x, last, x, z)
+      if (i === nx - 1) wall(end, z, end, last)
+      if (j === 0) wall(x, z, end, z)
+      if (j === nz - 1) wall(end, last, x, last)
     }
   }
   strip(0, 0, w, d, .085, asphalt)
-  const stalls = (center: number, width: number, face: number) => {
-    const depth = Math.min(5.5, d * .31), edge = face * d * .46
-    const count = Math.max(1, Math.floor(width / 3.2))
-    strip(center, edge, width, .13, .11, paint)
+  for (const { left, right, edge, face, depth, count } of parkingStallRows(o, unit)) {
+    strip((left + right) / 2, edge, right - left, .13 * unit, .115, paint)
     for (let i = 0; i <= count; i++) {
-      const x = center - width / 2 + i * width / count
-      strip(x, edge - face * depth / 2, .13, depth, .11, paint)
+      const x = lerp(left, right, i / count)
+      strip(x, edge - face * depth / 2, .13 * unit, depth, .115, paint)
     }
   }
-  stalls(0, w * .89, -1)
-  if (d > 14 && w >= 18) for (const side of [-1, 1]) stalls(side * w * .3, w * .3, 1)
+  const curbWidth = Math.min(.25 * unit, w / 12, d / 12)
+  const border = 0xb9b8ac
+  const half = lip ? parkingMouthHalf(o, unit) : 0
+  for (const side of [-1, 1]) {
+    strip(side * (w - curbWidth) / 2, 0, curbWidth, d, .19, border, .02)
+    const width = w / 2 - half - curbWidth
+    strip(side * (half + width / 2), (d - curbWidth) / 2, width, curbWidth, .19, border, .02)
+  }
+  strip(0, -(d - curbWidth) / 2, w - 2 * curbWidth, curbWidth, .19, border, .02)
   const [sx, sy, sz] = point(-w * .44, d * .43, .08)
   b.box(sx, sy, sz, .23, 2.8, .23, o.angle, 0x555c60)
   b.box(sx, sy + 2.06, sz, 1.76, 1.59, .24, o.angle, 0x2269ae)
@@ -805,27 +854,18 @@ function parkingLot(b: Batch, m: Project, o: Item, lip?: Lip) {
   mark(.28, 2.75, .18, .64)
 
   if (!lip) return
-  const half=Math.min(2.6,w*.14), n=Math.max(2,Math.ceil(lip.gap))
-  const curb=lip.width-asphaltEdge(lip.road,lip.side)
-  const rows:V[][]=[]
-  // Spread the curb drop over a short apron instead of a steep lip.
-  const rampEnd=curb+1.1
-  for(const depth of [Math.max(rampEnd,lip.width-lip.road.w*.5+.08),...(lip.width-lip.road.w*.5+.08>rampEnd?[rampEnd]:[]),...(curb>.701?[curb-.7]:[]),0]){
-    rows.push([-half,half].map(u=>mouthPoint(lip,depth,-lip.side*u,asphaltLift)))
-  }
-  const start=rows.at(-1)!
-  for(let i=1;i<=n;i++) rows.push([-half,half].map((u,k):V=>{
-    const a=start[k], end=point(u,d/2,.085), t=i/n
-    const x=lerp(a[0],end[0],t), z=lerp(a[2],end[2],t)
-    return [x,Math.max(lerp(a[1],end[1],t),height(m,x,z)+.085),z]
-  }))
-  if (rows.some(row=>row.some(([x,,z])=>!onMap(m,x,z)||height(m,x,z)<.1))) return
+  parkingApron(b,m,o,lip)
+}
+function parkingApron(b:Batch,m:Project,o:Item,lip:Lip){
+  // The roadside paving, cycle lane and curb already span the entrance.
+  // Form the private apron from the outer edge to the lot's open throat.
+  const rows = parkingRamp(m, o, lip).map(row => row.map(({ x, y, z }): V => [x, y, z]))
   for (let i = 1; i < rows.length; i++) {
     const [a, c] = rows[i - 1], [e, f] = rows[i]
-    b.quad(a, c, f, e, asphalt)
+    b.quad(a, c, f, e, 0xb2afa3)
     for (const [p,q] of [[a,e],[c,f]]) {
-      const base=([x,y,z]:V):V=>[x,Math.min(y-.08,height(m,x,z)-.1),z]
-      b.quad(p,q,base(q),base(p),0x6d7274)
+      const base=([x,y,z]:V):V=>[x,Math.min(y,height(m,x,z)-.06),z]
+      b.quad(p,q,base(q),base(p),0x9c988e)
     }
   }
 }
@@ -848,7 +888,7 @@ function stopApron(b:Batch,m:Project,o:Item,lip:Lip) {
   }
 }
 
-function building(b: Batch, t: Item, y: number, entry?: Entrance, apron = 0) {
+function building(b: Batch, t: Item, y: number, entry?: Entrance, apron = 0, unit=1) {
   const { x, z, w, h, d, kind, angle: a, style: s } = t
   const block = (
     u: number,
@@ -913,8 +953,7 @@ function building(b: Batch, t: Item, y: number, entry?: Entrance, apron = 0) {
       white = 0xeeeade
     for (const dir of [-1, 1]) block(dir * (w * 0.5 - 0.2), 0.54, 0, 0.4, 0.18, d, 0xd1d2c8)
     block(0, 0.54, -d * 0.5 + 0.2, w, 0.18, 0.4, 0xd1d2c8)
-    const stalls = (cx: number, cz: number, width: number, depth: number, dir: number) => {
-      const count = Math.max(1, Math.floor(width / 3.2))
+    const stalls = (cx: number, cz: number, width: number, depth: number, dir: number,count=Math.max(1, Math.floor(width / 3.2))) => {
       for (let j = 0; j <= count; j++)
         block(cx - width / 2 + (width * j) / count, 0.55, cz, 0.15, 0.06, depth, paint)
       block(cx, 0.55, cz + dir * depth * 0.5, width, 0.06, 0.17, paint)
@@ -958,7 +997,7 @@ function building(b: Batch, t: Item, y: number, entry?: Entrance, apron = 0) {
         block(0, h * (0.7 + 0.058 * i), d * 0.106, w * 0.93, h * 0.05, 0.26, tint)
       block(0, h - 0.14, -d * 0.2, w * 0.93, 0.25, d * 0.54, white)
       block(w * 0.22, h + 0.11, -d * 0.22, w * 0.18, 0.75, d * 0.13, 0xa6b2b1)
-      for (const dir of [-1, 1]) stalls(dir * w * 0.277, d * 0.3, w * 0.32, Math.min(5, d * 0.3), -1)
+      for(const row of shopRows(t,unit))stalls(row.center,row.v,row.width,row.depth,-1,row.count)
     }
     return
   }
@@ -1219,17 +1258,95 @@ function pathRailings(b:Batch,r:Route,track:Section[]){
     }
   }
 }
+function cycleSurface(b: Batch, m: Project, r: Route, track: Section[]) {
+  const w = r.w / 2
+  const base = (v: V): V => [v[0], Math.min(v[1] - .12, Math.max(-.25, height(m, v[0], v[2]) - .18)), v[2]]
+  const section = (p: Section, offset: number): V => {
+    const { x, y, z } = pathEdge(p, offset)
+    return [x, y, z]
+  }
+  const deck = (quad: [V, V, V, V], dash: boolean) => {
+    // Clip the paint to each existing deck triangle. A separately
+    // triangulated stripe can disappear into a banked, twisted quad.
+    for (const indices of [[0, 1, 2], [2, 3, 0]]) {
+      const face = indices.map(i => ({ p: quad[i], u: i === 1 || i === 2 ? 1 : -1 }))
+      const up = (face[1].p[2] - face[0].p[2]) * (face[2].p[0] - face[0].p[0]) -
+        (face[1].p[0] - face[0].p[0]) * (face[2].p[2] - face[0].p[2])
+      if (Math.abs(up) < 1e-8) continue
+      if (up < 0) face.reverse()
+      b.tri(face[0].p, face[1].p, face[2].p, 0xaf5042)
+      const mark = (lo: number, hi: number, color: number) => {
+        let poly = face
+        for (const [cut, direction] of [[lo, 1], [hi, -1]]) {
+          const clipped: typeof face = []
+          for (const [i, a] of poly.entries()) {
+            const c = poly[(i + 1) % poly.length]
+            const x = (a.u - cut) * direction, y = (c.u - cut) * direction
+            if (x >= 0) clipped.push(a)
+            if (x * y < 0) {
+              const t = x / (x - y)
+              clipped.push({ u: cut, p: [lerp(a.p[0], c.p[0], t), lerp(a.p[1], c.p[1], t), lerp(a.p[2], c.p[2], t)] })
+            }
+          }
+          poly = clipped
+        }
+        const raised = ({ p }: typeof face[number]): V => [p[0], p[1] + .035, p[2]]
+        for (let i = 2; i < poly.length; i++) b.tri(raised(poly[0]), raised(poly[i - 1]), raised(poly[i]), color)
+      }
+      mark(-.92, -.85, 0xf5ebd7)
+      mark(.85, .92, 0xf5ebd7)
+      if (dash) {
+        const half = Math.min(.25, .075 / w)
+        mark(-half, half, 0xffefcf)
+      }
+    }
+  }
+  for (let i = 1; i < track.length; i++) {
+    const a = track[i - 1], c = track[i]
+    const leftA = section(a, -w), rightA = section(a, w)
+    const leftC = section(c, -w), rightC = section(c, w)
+    deck([leftA, rightA, rightC, leftC], i % 3 !== 0)
+    b.quad(leftA, leftC, base(leftC), base(leftA), 0x858780)
+    b.quad(rightC, rightA, base(rightA), base(rightC), 0x858780)
+  }
+  for (const [p, first] of [[track[0], true], [track.at(-1)!, false]] as const) {
+    const lip = p.lip
+    if (!lip) {
+      const left = section(p, first ? w : -w), right = section(p, first ? -w : w)
+      b.quad(left, right, base(right), base(left), 0x858780)
+      continue
+    }
+    // Run over the sidewalk to the cycle lane, or as far as the asphalt
+    // on a road with no cycle lane or a rounded terminus.
+    const lane = lip.cap ? undefined : bands(lip.road, lip.side).find(v => v.kind === 'bike')
+    const curb = lip.width - (lip.cap ? lip.road.w * .5 : asphaltEdge(lip.road, lip.side))
+    const depth = lane ? lip.width - lane.offset - 1.5 : curb + .35
+    const rows = [...new Set([0, ...[.2, curb - .7, curb, depth].map(d => clamp(d, 0, depth))])].sort((a, c) => a - c)
+    const pt = (d: number, u: number): V => {
+      const width = w * (p.widthFactor ?? 1) + Math.min(1, d * .33)
+      if (!d) return section(p, (first ? -lip.side : lip.side) * u * w)
+      if (!lip.cap) return mouthPoint(lip, d, u * width, .04)
+      return [lip.x + Math.sin(lip.angle) * d + Math.cos(lip.angle) * u * width,
+        lip.y - .18 * clamp((d - curb + .7) / .7) + .04,
+        lip.z - Math.cos(lip.angle) * d + Math.sin(lip.angle) * u * width]
+    }
+    for (let i = 1; i < rows.length; i++) {
+      const a = rows[i - 1], c = rows[i]
+      deck([pt(a, -1), pt(a, 1), pt(c, 1), pt(c, -1)], false)
+    }
+  }
+}
+
 function pathSurface(b: Batch, m: Project, r: Route, track: Section[]) {
-  const bike = r.kind === 'bike',
-    w = r.w / 2
+  if (r.kind === 'bike') return cycleSurface(b, m, r, track)
+  const w = r.w / 2
   for (let i = 1; i < track.length; i++) {
     const a = track[i - 1],
       c = track[i]
-    const edge = (t: number, u: number, y: number): V => [
-      lerp(a.x - Math.sin(a.angle) * u, c.x - Math.sin(c.angle) * u, t),
-      y + u * lerp(a.bank??0,c.bank??0,t),
-      lerp(a.z + Math.cos(a.angle) * u, c.z + Math.cos(c.angle) * u, t),
-    ]
+    const edge = (t: number, u: number, y: number): V => {
+      const start = pathEdge(a, u), end = pathEdge(c, u)
+      return [lerp(start.x, end.x, t), y + lerp(start.y - a.y, end.y - c.y, t), lerp(start.z, end.z, t)]
+    }
     const count = c.steps || 1
     for (let j = 0; j < count; j++) {
       const s = j / count,
@@ -1240,15 +1357,15 @@ function pathSurface(b: Batch, m: Project, r: Route, track: Section[]) {
         y1 = c.steps ? y0 : h1
       const strip = (u: number, v: number, h: number, col: number) =>
         b.quad(edge(s, u, y0 + h), edge(s, v, y0 + h), edge(t, v, y1 + h), edge(t, u, y1 + h), col)
-      strip(-w, w, 0, r.trail?(r.trail==='dirt'?0xba9465:0xb39c77):bike ? 0xaf5042 : c.steps ? 0xe5dac1 : 0xd9c8a9)
+      strip(-w, w, 0, r.trail?(r.trail==='dirt'?0xba9465:0xb39c77):c.steps ? 0xe5dac1 : 0xd9c8a9)
       for (const dir of [-1, 1]) {
         const u = w * dir
         const foot = (v: number, y: number) => {
-          const [x, , z] = edge(v, u, y)
-          return Math.min(y - .12, Math.max(-.25, height(m, x, z) - .18))
+          const [x, top, z] = edge(v, u, y)
+          const bottom = Math.min(top - .12, Math.max(-.25, height(m, x, z) - .18))
+          return y + bottom - top
         }
         b.quad(edge(s, u, y0), edge(t, u, y1), edge(t, u, foot(t, y1)), edge(s, u, foot(s, y0)), 0x858780)
-        if (bike) strip(u * 0.85, u * 0.92, 0.035, 0xf5ebd7)
       }
       if(r.trail==='dirt')for(const dir of [-1,1])strip(dir*w*.43,dir*w*.69,.012,0x99774f)
       if (c.steps) {
@@ -1263,25 +1380,6 @@ function pathSurface(b: Batch, m: Project, r: Route, track: Section[]) {
           0xb5a98e,
         )
       }
-      if (bike && i % 3 !== 0) strip(-0.075, 0.075, 0.035, 0xffefcf)
-    }
-  }
-  if (bike) for (const p of [track[0],track.at(-1)!]) if (p.lip) {
-    const lip = p.lip
-    // Continue the colour across the sidewalk to a cycle lane, or flare
-    // the junction onto the carriageway where no cycle lane exists.
-    const lane = bands(lip.road,lip.side).find(v=>v.kind==='bike')
-    const depth = lane ? lip.width-lane.offset-1.5 : lip.width-lip.road.w*.5+.35
-    const curb = lip.width-asphaltEdge(lip.road,lip.side)
-    const rows = [...new Set([0,Math.min(depth,curb-.7),Math.min(depth,curb),depth])].sort((a,b)=>a-b)
-    const pt=(d:number,u:number,lift=0):V=>{
-      const width=w+Math.min(1,d*.33)
-      return mouthPoint(lip,d,u*width,lift+.04)
-    }
-    for(let i=1;i<rows.length;i++){
-      const a=rows[i-1], c=rows[i]
-      b.quad(pt(a,-1),pt(a,1),pt(c,1),pt(c,-1),0xaf5042)
-      for(const s of [-1,1])b.quad(pt(a,s*.85,.02),pt(a,s*.92,.02),pt(c,s*.92,.02),pt(c,s*.85,.02),0xffefcf)
     }
   }
 }
@@ -1293,19 +1391,39 @@ function mouthPoint(lip:Lip,depth:number,u:number,lift:number):V {
           lip.z-c*depth*lip.side+s*u]
 }
 
-function sidePaths(b: Batch, r: Route, t: Track, joints: Junction[]) {
-  const crossings=joints.flatMap(j=>j.kind==='crossing'?j.links.filter(l=>l.route===r).map(l=>({at:l.at,radius:j.radius})):[])
+// Continue the apron over the walk and fan it out over the sloped curb.
+// The cycle surface and its markings have priority over the driveway.
+function driveway(b:Batch,lip:Lip,half:number){
+  const curb=lip.width-asphaltEdge(lip.road,lip.side)
+  const mouth=(depth:number,u:number,lift:number):V=>mouthPoint(lip,depth,lip.side*u,lift)
+  const strip=(a:number,c:number,from:number,to:number,color:number,lift:number)=>{
+    b.quad(mouth(a,-from,lift),mouth(a,from,lift),mouth(c,to,lift),mouth(c,-to,lift),color)
+  }
+  const foot=bands(lip.road,lip.side).find(row=>row.kind==='foot')
+  if(foot){
+    strip(0,3,half,half+.32,0xb2afa3,.035)
+    for(const dir of [-1,1]){
+      const u=dir*half,v=dir*(half+.32)
+      b.quad(mouth(0,u-.06,.045),mouth(0,u+.06,.045),mouth(3,v+.06,.045),mouth(3,v-.06,.045),0xe6e1d3)
+    }
+  }
+  strip(curb-.7,curb,half+.32,half+.85,0x95948c,.035)
+  strip(curb,curb+.28,half+.85,half+.9,0x727674,.025)
+}
+
+function sidePaths(b: Batch, r: Route, t: Track, joints: Junction[], tracks: Map<Route, Track>) {
+  const crossings = crossingBands(r, joints)
   for (const side of [-1, 1]) {
     for (const { kind, offset } of bands(r, side)) {
       for (let i = 1; i < t.length; i++) {
         const a = t[i - 1],
           c = t[i]
-        if (joints.some((j) => sideGap(j, r, a, c, side))) continue
-        const curb=(p:Node3)=>crossings.reduce((h,j)=>Math.min(h,clamp((Math.abs(p.length-j.at)-j.radius)/3)),1)
+        if (joints.some((j) => sideGap(tracks, j, r, a, c, side))) continue
+        const curb = (p: Node3) => crossingCurb(crossings, p.length)
         const flush=curb(a)===0&&curb(c)===0
         const pt = (p: typeof a, u: number, y: number): V => [
           p.x - side * (offset + u) * Math.sin(p.angle),
-          p.y + (y>0?lerp(r.kind==='road'?.008:.012,y,curb(p)):y),
+          p.y + (y > 0 ? sidewalkLift(r, crossings, p.length, y) : y),
           p.z + side * (offset + u) * Math.cos(p.angle),
         ]
         const band = (l: number, h: number, v: number, k: number, col: number) =>
@@ -1343,7 +1461,7 @@ function sidePaths(b: Batch, r: Route, t: Track, joints: Junction[]) {
           band(1.38, 0.187, 1.403, 0.187, 0xaba99e)
         }
         if (offset === r.w * 0.5 + 0.7 + (hasParking(r, side) ? 6.5 : 0)) band(0, 0.18, 0, -0.52, 0xa39e92)
-        band(3, 0.18, 3, isBridge(r, a) || isBridge(r, c) ? -.68 : -1.7, 0x93918a)
+        if (!carriesBridge(r, a, c)) band(3, 0.18, 3, -1.7, 0x93918a)
         band(2.82, 0.2, 3, 0.2, 0xf8ebd3)
         if (kind === 'bike' && i % 3) band(1.43, 0.22, 1.57, 0.22, 0xffedde)
       }
@@ -1369,7 +1487,7 @@ function signal(b:Batch,p:Node3,dir:number){
   for(const [i,tint] of [0x205245,0x765523,0xff4025].entries())
     b.box(x,p.y+2.52+i*.375,z,.07,.29,.29,p.angle,tint)
 }
-function roundEnds(m:Project,b:Batch,r:Route,t:Track,joints:Junction[],switches:RailJoin[],all:Map<Route,Track>){
+function roundEnds(m:Project,b:Batch,r:Route,t:Track,joints:Junction[],switches:RailJoin[],all:Map<Route,Track>,cycleCaps:CycleCap[]){
   const rail=r.kind==='rail'
   if(dist(t[0],t.at(-1)!)<.1)return
   for(const dir of [-1,1]){
@@ -1396,19 +1514,52 @@ function roundEnds(m:Project,b:Batch,r:Route,t:Track,joints:Junction[],switches:
       for(const u of [-1.15,0,1.15])block(.48,u,1,.36,.63,.36,0xf5ebcf)
     }
     const radius=r.w*.5, outer=(side:number)=>edgeWidth(r,side)+.7
+    const firstLane=bands(r,-dir).find(lane=>lane.kind==='bike')
+    const lastLane=bands(r,dir).find(lane=>lane.kind==='bike')
+    const cycleRuns=cycleCaps.filter(cap=>cap.direction===dir).flatMap(({position})=>{
+      const first=firstLane&&(!lastLane||position<=.5)
+      const lane=first?firstLane:lastLane
+      return lane?[{from:first?0:position,to:first?position:1,offset:lane.offset}]:[]
+    })
+    const runEdges=cycleRuns.flatMap(run=>[run.from,run.to])
+    const outset=(u:number)=>lerp(outer(-dir),outer(dir),u)
     const vertex=(i:number,u:number,h:number):V=>{
-      const a=p.angle+(i/20-.5)*Math.PI+(dir<0?Math.PI:0)
+      const a=p.angle+(i/roadCapSegments-.5)*Math.PI+(dir<0?Math.PI:0)
       const x=p.x+u*Math.cos(a),z=p.z+u*Math.sin(a)
       return [x,Number.isFinite(h)?p.y+h:Math.min(p.y-.3,height(m,x,z)-.1),z]
     }
-    for(let i=0;i<20;i++){
-      const left=lerp(outer(-dir),outer(dir),i/20),right=lerp(outer(-dir),outer(dir),(i+1)/20)
+    for(let i=0;i<roadCapSegments;i++){
+      const start=i/roadCapSegments,end=(i+1)/roadCapSegments
+      const left=outset(start),right=outset(end)
       const a=vertex(i,radius,0),c=vertex(i+1,radius,0)
       const q=vertex(i,radius+.7,.18),u=vertex(i+1,radius+.7,.18)
       const e=vertex(i,left,.18),f=vertex(i+1,right,.18)
       b.tri([p.x,p.y,p.z],c,a,rail?0x858585:0x525b60)
       b.quad(a,c,u,q,0xb9b8ac)
-      if(left>radius+.701||right>radius+.701)b.quad(q,u,f,e,0xc9c5b7)
+      if(left>radius+.701||right>radius+.701){
+        // Split the existing sidewalk surface at the bike band instead of
+        // covering it with a coplanar strip. Stay on the same cap chords as the path landing.
+        const cuts=[...new Set([start,...runEdges.filter(edge=>edge>start&&edge<end),end])].sort((a,b)=>a-b)
+        const point=(at:number,width:number):V=>{
+          const mix=(at-start)/(end-start)
+          const innerX=lerp(q[0],u[0],mix),innerZ=lerp(q[2],u[2],mix)
+          const across=clamp((width-radius-.7)/(outset(at)-radius-.7||1))
+          return [lerp(innerX,lerp(e[0],f[0],mix),across),p.y+.18,lerp(innerZ,lerp(e[2],f[2],mix),across)]
+        }
+        for(let j=1;j<cuts.length;j++){
+          const lo=cuts[j-1],hi=cuts[j],mid=(lo+hi)/2
+          const run=cycleRuns.find(run=>mid>=run.from&&mid<=run.to)
+          const band=(inner:number,outer:number,col:number)=>{
+            if(Math.min(outer,outset(mid))>Math.max(inner,radius+.7))
+              b.quad(point(lo,inner),point(hi,inner),point(hi,outer),point(lo,outer),col)
+          }
+          if(run){
+            band(radius+.7,run.offset,0xc9c5b7)
+            band(run.offset,run.offset+3,0xa55547)
+            band(run.offset+3,Infinity,0xc9c5b7)
+          }else band(radius+.7,Infinity,0xc9c5b7)
+        }
+      }
       b.quad(e,f,vertex(i+1,right,NaN),vertex(i,left,NaN),0x93918a)
     }
   }
@@ -1424,6 +1575,8 @@ function roadway(
   all: Map<Route, Track>,
   spans: ClearSpan[] = [],
   switches: RailJoin[] = [],
+  parkingMouths: ParkingMouth[] = [],
+  cycleCaps: CycleCap[] = [],
 ) {
   const { w, kind } = r,
     rail = kind === 'rail',
@@ -1431,22 +1584,27 @@ function roadway(
     tunnel = kind === 'tunnel'
   const scale = m.settings.size / 1000
   const local = joints.filter((j) => j.links.some((l) => l.route === r))
-  const approaches=r.kind==='road'?local.flatMap(node=>{
-    if(node.kind==='crossing'||node.continuation)return []
-    const link=node.links.find(l=>l.route===r)!
-    return [-1,1].flatMap(dir=>{
-      const d=link.at+dir*(node.radius+1.6)
-      if(d<1.6||d>t.at(-1)!.length-1.6)return []
-      const zebra=r.crosswalk!==false&&crossingApproach(m,r,t,d)
-      return [{node,link,dir,d,zebra}]
-    })
-  }):[]
+  const approaches=streetApproaches(m,r,t,local)
   const zebras=approaches.filter(a=>a.zebra)
   // Never remove the deck of a short continuation unless both rims exist.
   const elbows=new Set(local.filter(j=>j.continuation&&r.kind==='road'&&streetRims(all,j).length===2))
   const trackProfile=rail||(tunnel&&r.interior==='rail')?railDimensions(r,scale):undefined
   const crossings=rail?railCrossings(r,local):[]
+  const levelCrossings = local.flatMap(node => {
+    const link = node.kind === 'crossing' && node.links.find(l => l.route === r)
+    return link ? [{ node, ...crossingSpan(node, link) }] : []
+  })
+  const crossingRoads = rail ? levelCrossings.map(crossing => ({ ...crossing,
+    strips: crossing.node.links.flatMap(link => {
+      const { route } = link
+      if (route.kind !== 'road') return []
+      const road = all.get(route)!, range = crossingSpan(crossing.node, link)
+      return road.flatMap((p, i) => i && p.length > range.from && road[i - 1].length < range.to ?
+        [deckStrip(road[i - 1], p, asphaltEdge(route, -1) + .7, asphaltEdge(route, 1) + .7)] : [])
+    }),
+  })) : []
   const nearbyPiers = pier ? [] : [...all].filter(([route]) => route.kind === 'pier')
+  const bridgeGaps = new Map<number, number>()
   const openings=tunnel&&r.openCuts?daylightRuns(t.at(-1)!.length):[]
   const portal = arch(w, 1.18),
     lining = arch(w),
@@ -1455,12 +1613,17 @@ function roadway(
   for (let i = 1; i < t.length; i++) {
     const a = t[i - 1],
       c = t[i],
-      bridge = (isBridge(r, a) || isBridge(r, c)) && !tunnel
+      bridge = carriesBridge(r, a, c)
+    const middle = (a.length + c.length) * .5
+    const crossing = levelCrossings.some(({ from, to }) => middle > from && middle < to)
     const joint = local.find(
-      (j) => Math.abs(j.links.find((l) => l.route === r)!.at - (a.length + c.length) * 0.5) < j.radius,
+      (j) => j.kind !== 'crossing' && Math.abs(j.links.find((l) => l.route === r)!.at - middle) < j.radius,
     )
     // Both arms of an elbow are replaced by one continuous strip below.
-    if(joint&&elbows.has(joint))continue
+    if(joint&&elbows.has(joint)){
+      if (bridge) bridgeGaps.set(i, 3)
+      continue
+    }
     const v = (p: Node3, u: number, h: number): V => [
       p.x - Math.sin(p.angle) * u,
       p.y + h,
@@ -1485,9 +1648,23 @@ function roadway(
         b.quad(corner(f,-w/2,y0),corner(f,w/2,y0),corner(f,w/2,y1),corner(f,-w/2,y1),0x926946)
       }
     }else if (rail || pier) {
-      const inset=joint?.kind==='crossing'
-      const bed = inset ? .018 : 0
-      strip(-w / 2, w / 2, bed, bed, inset?0x656e70:rail ? 0x858585 : r.harbor==='breakwater'?0x777e85:r.harbor==='quay'?0xc5c5b9:0xc09465)
+      const bed = (p: Node3) => rail ? -.018 * (1 - crossingCurb(crossings, p.length)) : 0
+      strip(-w / 2, w / 2, bed(a), bed(c), rail ? 0x858585 : r.harbor==='breakwater'?0x777e85:r.harbor==='quay'?0xc5c5b9:0xc09465)
+      if (crossing && rail) {
+        const ballast = deckStrip(a, c, w / 2, w / 2)
+        for (const { from, to, node, strips } of crossingRoads) {
+          if (middle <= from || middle >= to) continue
+          for (const road of strips) {
+            const overlap = clipDeck(ballast, road)
+            const vertex = ({ x, z }: Point): V => [x, node.y + .016, z]
+            for (let k = 1; k < overlap.length - 1; k++) {
+              const p = overlap[0], q = overlap[k], s = overlap[k + 1]
+              if (Math.abs((q.x - p.x) * (s.z - p.z) - (q.z - p.z) * (s.x - p.x)) > 1e-8)
+                b.tri(vertex(p), vertex(s), vertex(q), 0x656e70)
+            }
+          }
+        }
+      }
     } else
       b.paint(
         r,
@@ -1503,21 +1680,15 @@ function roadway(
     for (const side of [-1, 1]) {
       const u = (side * w) / 2,
         edge = side * (edgeWidth(r, side) + 0.7)
-      const gap = joint && (joint.kind==='crossing'||sideGap(joint, r, a, c, side))
+      const gap = crossing || (joint && sideGap(all, joint, r, a, c, side))
       const shoulder = side * asphaltEdge(r, side)
-      if(joint?.kind==='crossing'&&!rail)strip(u,shoulder+side*.7,.004,.008,0x555d61)
+      if (crossing && !rail) strip(shoulder, shoulder + side * .7, 0, .008, 0x555d61)
       if ((!gap && !bridge) || pier) strip(shoulder, shoulder, 0, pier ? -.32 : -1.7, 0x949591)
       if (!gap && !rail && !pier) strip(shoulder, shoulder + side * .7, 0, .18, 0xb9b8ac)
-      if (!gap && hasParking(r, side)) {
+      if ((!gap || crossing) && hasParking(r, side)) {
         strip(u, shoulder, 0, 0, 0x595f62)
       }
-      if (bridge && !pier && !gap) {
-        const inner = edge - side * .14
-        strip(edge, edge, -.68, .15, 0x939fa5)
-        strip(edge, edge, .15, .95, 0x777d7d)
-        strip(inner, inner, .15, .95, 0x9ca4a5)
-        strip(edge, inner, .95, .95, 0xdad7c8)
-      }
+      if (bridge && gap) bridgeGaps.set(i, (bridgeGaps.get(i) ?? 0) | (side < 0 ? 1 : 2))
       if (r.base === 'solid' || r.base === 'slope') {
         const bottom = (p: Node3): V => {
           const h = Math.max(0, p.y - p.ground)
@@ -1533,15 +1704,12 @@ function roadway(
         )
       }
     }
-    if (bridge && !pier) {
-      strip(-edgeWidth(r, -1) - 0.7, edgeWidth(r, 1) + 0.7, -.68, -.68, 0xacb0ac)
-    }
     if (trackProfile) {
       const lines=railCount(r)
       const {head,offset,tieLength,tieSpacing,tieWidth}=trackProfile
       const h0=railHeadHeight(crossings,a.length,scale),h1=railHeadHeight(crossings,c.length,scale)
       for (let j = 0; j < lines; j++) {
-        if (joint?.kind !== 'crossing') {
+        if (!crossing) {
           // Sleepers are embedded in ballast. Only emit their exposed face, following the grade.
           for(let n=Math.ceil((a.length+tieSpacing/2)/tieSpacing);(n-.5)*tieSpacing<c.length;n++){
             const d=(n-.5)*tieSpacing
@@ -1554,10 +1722,10 @@ function roadway(
         const start = railLane(r, a, j, switches), end = railLane(r, c, j, switches)
         for (const dir of [-1, 1]) {
           const x=dir*offset,u=x-head/2,k=x+head/2
-          if(joint?.kind==='crossing'){
+          if(crossing){
             b.quad(v(start,u-head,.023),v(start,k+head,.023),v(end,k+head,.023),v(end,u-head,.023),0x212b32)
           }
-          b.quad(v(start,u,h0),v(start,k,h0),v(end,k,h1),v(end,u,h1),tunnel||joint?.kind==='crossing'?0xa6b1b8:0x39454a)
+          b.quad(v(start,u,h0),v(start,k,h0),v(end,k,h1),v(end,u,h1),tunnel||crossing?0xa6b1b8:0x39454a)
           for (const d of [u, k])
             b.quad(v(start,d,h0),v(start,d,0),v(end,d,0),v(end,d,h1),0x4c5355)
         }
@@ -1570,7 +1738,7 @@ function roadway(
         b.box(v.x,a.y+.85,v.z,.56,.14,.56,a.angle,0xf5c15b)
       }
     }
-    else if (!joint && !tunnel && r.line !== 'off') {
+    else if (!joint && !crossing && !tunnel && r.line !== 'off') {
       const { count, divider } = lanePlan(r)
       for (let n = 1; n < count; n++) {
         const ofs = w * (n / count - 0.5)
@@ -1590,8 +1758,8 @@ function roadway(
         if (to <= from) continue
         const stripe = (d: number, x: number): V => {
           const u = (d - a.length) / (c.length - a.length)
-          const start = v(a, x, 0.09),
-            end = v(c, x, 0.09)
+          const start = v(a, x, 0.022),
+            end = v(c, x, 0.022)
           return [lerp(start[0], end[0], u), lerp(start[1], end[1], u), lerp(start[2], end[2], u)]
         }
         const half = middle && r.line !== 'double' ? 0.18 : 0.12
@@ -1612,20 +1780,18 @@ function roadway(
       }
     }
     if (
-      bridge &&
-      !spans.some((s) => Math.abs(a.length - s.at) <= s.radius) &&
+      pier &&
       (a.length >= post || (i === t.length - 1 && a.length > post - ((r.spacing ?? 24) * 0.6) / scale))
     ) {
-      post = a.length + (r.spacing ?? (pier ? 13 : 24)) / scale
+      post = a.length + (r.spacing ?? 13) / scale
       for (const sign of [-1, 1]) {
         const [x, y, z] = v(a, sign * w * 0.33, 0)
         const floor = Math.min(y - 1, height(m, x, z) - 1)
-        if (nearbyPiers.some(([route, profile]) => profile.some(q => q.y < y && dist({ x, z }, q) < route.w / 2 + 1.8))) continue
-        if (y - floor > (pier ? .35 : 2.25))
-          b.box(x, floor, z, pier ? .34 : 1.55, y - floor - (pier ? .16 : .61), pier ? .34 : 1.55, a.angle, pier ? 0x755445 : 0xb5b7b2)
+        if (y - floor > .35) b.box(x, floor, z, .34, y - floor - .16, .34, a.angle, 0x755445)
       }
     }
-    if(r.lamps&&!joint&&Math.floor((a.length+16)/32)!==Math.floor((c.length+16)/32)&&inSection(r,c.length,t.at(-1)!.length))
+    if(r.lamps&&!joint&&!crossing&&Math.floor((a.length+16)/32)!==Math.floor((c.length+16)/32)&&inSection(r,c.length,t.at(-1)!.length)
+      &&!parkingMouths.some(p=>p.side>0&&Math.abs(c.length-p.at)<p.half+1))
       lightPost(b,r,shift(c,edgeWidth(r,1)+.26),lights)
     if (tunnel) {
       const foot=r.tunnelWays==='foot'||r.tunnelWays==='both'
@@ -1708,6 +1874,11 @@ function roadway(
       }
     }
   }
+  if ((kind === 'road' || rail) && t.some(p => isBridge(r, p)))
+    bridgeStructure(b, r, t, scale, (x, z) => height(m, x, z), spans,
+      (i, side) => !((bridgeGaps.get(i) ?? 0) & (side < 0 ? 1 : 2)),
+      (p, half) => nearbyPiers.some(([route, profile]) => profile.some(q =>
+        q.y < p.y && dist(p, q) < half + route.w / 2 + .75)))
   if (r.base === 'solid' || r.base === 'slope') {
     for (const p of [t[0], t.at(-1)!]) {
       const hi = [-1, 1].map((s) => shift(p, s * (edgeWidth(r, s) + 0.7)))
@@ -1723,8 +1894,8 @@ function roadway(
       )
     }
   }
-  if(r.kind==='road'||rail)roundEnds(m,b,r,t,local,switches,all)
-  for (const p of parkingBays(r, t, local)) {
+  if(r.kind==='road'||rail)roundEnds(m,b,r,t,local,switches,all,cycleCaps)
+  for (const p of parkingBays(r, t, local, parkingMouths)) {
     const line = p.divider
     b.box(line.x, line.y + 0.1, line.z, 5.6, 0.07, 0.19, line.angle, 0xfff4cd)
     b.box(
@@ -1739,7 +1910,7 @@ function roadway(
     )
   }
   // Paint per approaching arm. A through road has two approaches and a terminating road only one.
-  for (const {node,link,dir,d,zebra} of approaches) {
+  for (const {node,dir,d,zebra,arrows} of approaches) {
         const p = atDistance(t, d)
         if(node.links.some(l=>l.route.kind==='road'&&l.route.signals&&inSection(l.route,l.at,all.get(l.route)!.at(-1)!.length))){
           const side=r.traffic==='left'?dir:-dir
@@ -1753,11 +1924,13 @@ function roadway(
           len: number,
           angle: number,
         ) => {
-          const vertex = (l: number, v: number): V => [
-            origin.x + l * Math.cos(angle) - v * Math.sin(angle),
-            origin.y + 0.18,
-            origin.z + l * Math.sin(angle) + v * Math.cos(angle),
-          ]
+          const center = atDistance(t, origin.length)
+          const vertex = (l: number, v: number): V => {
+            const x = origin.x + l * Math.cos(angle) - v * Math.sin(angle)
+            const z = origin.z + l * Math.sin(angle) + v * Math.cos(angle)
+            const at = center.length + (x - center.x) * Math.cos(center.angle) + (z - center.z) * Math.sin(center.angle)
+            return [x, atDistance(t, at).y + .022, z]
+          }
           b.paint(
             r,
             key,
@@ -1776,10 +1949,8 @@ function roadway(
               paint('crosswalk', p, ((k + 0.5) / n - 0.5) * w * 0.88, (w * 0.43) / n, 2.1, p.angle)
           }
         }
-        if (r.arrows || r.textures?.sign) {
-          const along = d + dir * 4.5
-          if (along < 2 || along > t.at(-1)!.length - 2) continue
-          const base = atDistance(t, along),
+        if (arrows !== undefined && (r.arrows || r.textures?.sign)) {
+          const base = atDistance(t, arrows),
             angle = base.angle + (dir > 0 ? Math.PI : 0)
           const { forward, back, count } = lanePlan(r)
           for (let lane = 0; lane < (dir > 0 ? back : forward); lane++) {
@@ -1806,27 +1977,23 @@ function roadway(
   for (const j of local) {
     if (j.links[0].route !== r) continue
     if (j.kind === 'crossing') {
-      const road = j.links.find((l) => l.route.kind === 'road')!
-      const angle = atDistance(all.get(road.route)!, road.at).angle
-      for (const side of [-1, 1]) {
-        const u = (edgeWidth(road.route, side) + 1.4) * side,
-          d = -side * (j.radius + 2)
-        const x = j.x + d * Math.cos(angle) - u * Math.sin(angle),
-          z = j.z + d * Math.sin(angle) + u * Math.cos(angle)
-        b.box(x, j.y - 1, z, 0.23, 4.6, 0.23, angle, 0x384043)
-        for (const slope of [-1, 1]) {
-          const v = (u: number, h: number): V => [
-            x - u * Math.sin(angle),
-            j.y + 3 + h + slope * u * 0.75,
-            z + u * Math.cos(angle),
-          ]
-          b.quad(
-            v(-0.76, -0.105),
-            v(0.76, -0.105),
-            v(0.76, 0.105),
-            v(-0.76, 0.105),
-            slope === 1 ? 0xf9f6ec : 0xe35341,
-          )
+      for (const road of j.links.filter(l => l.route.kind === 'road')) {
+        for (const { post: { x, y, z, angle } } of levelCrossingApproaches(j, road, all.get(road.route)!)) {
+          b.box(x, y - 1, z, 0.23, 4.6, 0.23, angle, 0x384043)
+          for (const slope of [-1, 1]) {
+            const v = (u: number, h: number): V => [
+              x - u * Math.sin(angle),
+              y + 3 + h + slope * u * 0.75,
+              z + u * Math.cos(angle),
+            ]
+            b.quad(
+              v(-0.76, -0.105),
+              v(0.76, -0.105),
+              v(0.76, 0.105),
+              v(-0.76, 0.105),
+              slope === 1 ? 0xf9f6ec : 0xe35341,
+            )
+          }
         }
       }
     } else if (j.kind !== 'switch' && j.kind !== 'railcross') {
@@ -1958,6 +2125,15 @@ export function build(m: Project, bake = false) {
   const turns = corners(tracks, seams)
   const paths = new Map<Route, Section[]>()
   const graded = gradedSurface(m, tracks, paths)
+  const cycleCaps = new Map<Route, CycleCap[]>()
+  for (const [route, track] of paths) if (route.kind === 'bike' && track.length > 1) {
+    for (const p of [track[0], track.at(-1)!]) if (p.lip?.cap) {
+      const { road, cap } = p.lip
+      const ends = cycleCaps.get(road)
+      if (ends) ends.push(cap)
+      else cycleCaps.set(road, [cap])
+    }
+  }
   const stations=new Map<Item,Landing[]>()
   for(const o of m.objects)if(o.kind==='station')stations.set(o,stationLandings(m,o,tracks))
   gradeStations(graded,stations)
@@ -2005,16 +2181,34 @@ export function build(m: Project, bake = false) {
             }
             const band=(l:number,h:number,y:number,color:number)=>
               batches.paths.quad(xy(a,l,y),xy(b,l,y),xy(b,h,y),xy(a,h,y),color)
+            if(corner.crossing){
+              const approach = (k:number, side:number):V => {
+                const width = dist(corner.inner[k],corner.outer[k])
+                const ramp = Math.min(1,k,corner.points.length-1-k) * .75 / width
+                return xy(k,side ? 1+ramp : -ramp,.015)
+              }
+              batches.paths.quad(approach(a,0),approach(b,0),xy(b,0,.19),xy(a,0,.19),0x726d65)
+              batches.paths.quad(xy(a,1,.19),xy(b,1,.19),approach(b,1),approach(a,1),0x726d65)
+              band(0,1,.19,0xa55547)
+              if(i%2){
+                band(.07,.17,.21,0xffedde)
+                band(.83,.93,.21,0xffedde)
+              }
+              continue
+            }
             batches.paths.quad(xy(a,1),xy(b,1),foot(b),foot(a),0x99978e)
             band(0,1,.18,corner.kind==='bike'?0xa55547:0xc9c5b7)
-            band(.94,1,.2,0xf8ebd3)
+            if(corner.kind!=='verge')band(.94,1,.2,0xf8ebd3)
             if(corner.kind==='bike'&&i%3)band(1.43/3,1.57/3,.22,0xffedde)
           }
         }
-      sidePaths(batches.paths, r, profile, seams)
+      sidePaths(batches.paths, r, profile, seams, tracks)
       batches.paths.end(r)
     }
-    roadway(lights,graded, b, r, profile, seams, tracks, clearances.get(r), switches.get(r))
+    roadway(lights,graded, b, r, profile, seams, tracks, clearances.get(r), switches.get(r), access.parkingMouths.get(r), cycleCaps.get(r))
+    if(access.parkingMouths.has(r))for(const [o,lip] of access.frontages){
+      if(lip.road===r&&(o.kind==='parking'||o.kind==='konbini'))driveway(b,lip,parkingMouthHalf(o,1000/m.settings.size))
+    }
     b.end(r)
   }
   for(const r of m.shapes??[])if(r.shape==='grassland'||r.shape==='park'||r.shape==='court'){
@@ -2091,6 +2285,9 @@ export function build(m: Project, bake = false) {
       else if(o.kind==='stop'&&frontage){
         building(b,o,frontage.y-1,door)
         stopApron(b,graded,o,frontage)
+      }else if(o.kind==='konbini'){
+        building(b,o,frontage?parkingHeight(graded,o,frontage,0,0)-.54:base,door,0,1000/m.settings.size)
+        if(frontage)parkingApron(b,graded,o,frontage)
       }else building(b,o,base,door)
       if (door&&!frontage) entryMesh(graded, b, batches.paths, o, door)
       batches.paths.end(o)
@@ -2116,11 +2313,33 @@ export function build(m: Project, bake = false) {
   return { root, ownership, tracks, paths,junctions, access, graded,lights,stations }
 }
 
-// Swept shells, recessed glazing, running gear and a cab at either end.
-// One vertex-coloured draw call per car, independent of the static export.
+export const railcarInterior = {
+  floorY: 1.2, standingEyeY: 3.14, seatedEyeY: 2.59,
+  seatX: 0, seatZ: 1.54, doorX: 5.06, doorZ: 2.2, aisleHalfWidth: .62, endX: 6.3,
+} as const
+
+const railcarDoorHalfWidth = .94
+const railcarDoors = new WeakMap<T.Mesh, { mesh: T.Mesh; side: number; direction: number }[]>()
+
+export function setRailcarDoors(car: T.Mesh, side: -1 | 0 | 1, openness: number) {
+  const travel = clamp(openness, 0, 1) * (railcarDoorHalfWidth + .02)
+  for (const door of railcarDoors.get(car) ?? []) {
+    door.mesh.position.x = door.side === side ? door.direction * travel : 0
+  }
+}
+
+// The shell and furnishings share a mesh. Only the sliding door leaves move separately.
 export function railcar(front:boolean, rear:boolean, accent:number, wheelOffset=1.12875) {
   const b=new Batch('train')
   const shell=0xf0f0eb, frame=0x192a38, glass=0x30546a
+  const { floorY, seatX, seatZ, doorX, doorZ, aisleHalfWidth, endX } = railcarInterior
+  const sectionEnd = 6.72, sideTop = 3.69, doorTop = 3.63
+  const doorLeaves: { mesh: T.Mesh; side: number; direction: number }[] = []
+  const seatRows = [-3.02, -1.51, seatX, 1.51, 3.02]
+  const openings = [
+    ...seatRows.map(x => ({ from: x - .67, to: x + .67, low: 2.18, high: 3.35 })),
+    ...[-doorX, doorX].map(x => ({ from: x - railcarDoorHalfWidth, to: x + railcarDoorHalfWidth, low: floorY, high: doorTop })),
+  ].sort((a, b) => a.from - b.from)
   const rows=[[-7.68,.78,3.35],[-7.43,.93,3.9],[-6.72,1,4.27],
     [6.72,1,4.27],[7.43,.93,3.9],[7.68,.78,3.35]]
   const section=(x:number,width:number,top:number):V[]=>{
@@ -2136,6 +2355,7 @@ export function railcar(front:boolean, rear:boolean, accent:number, wheelOffset=
   for(let i=1;i<rings.length;i++) {
     const a=rings[i-1], c=rings[i]
     for(let j=0;j<a.length;j++){
+      if (i === 3 && (j === 1 || j === 2 || j === 8 || j === 9)) continue
       const n=(j+1)%a.length
       b.quad(a[j],a[n],c[n],c[j], j===2||j===8?frame:j===0||j===10?accent:j===11?frame:shell)
     }
@@ -2147,20 +2367,80 @@ export function railcar(front:boolean, rear:boolean, accent:number, wheelOffset=
       for(const z of [-1,1])b.box(7.7*s,1.53,z, .08,.23,.7,0,s>0?0xfff3c4:0xf74335)
       b.box(7.14*s,2.58,0,.09,.16,1.42,0,0xffcc63)
     } else b.box(7.74*s,1,0,.5,2.6,2.72,0,frame)
-    for(let i=-2;i<=2;i++) b.box(i*1.59,2.28,s*2.123,1.44,1.13,.08,0,glass)
+    const sidePoint = (x: number, y: number): V =>
+      [x, y, s * 2.15 * (1 - .04 * Math.max(0, y - 2.1) / (sideTop - 2.1))]
+    const sidePanel = (from: number, to: number, low: number, high: number) => {
+      for (const [bottom, top, tint] of [[1.16, 1.73, shell], [1.73, 1.94, accent],
+        [1.94, 2.1, shell], [2.1, 3.43, frame], [3.43, sideTop, shell]]) {
+        const bottomY = Math.max(low, bottom), topY = Math.min(high, top)
+        if (topY <= bottomY) continue
+        const p = sidePoint(from, bottomY), q = sidePoint(to, bottomY)
+        const r = sidePoint(to, topY), t = sidePoint(from, topY)
+        if (s > 0) b.quad(p, q, r, t, tint)
+        else b.quad(q, p, t, r, tint)
+      }
+    }
+    let start = -sectionEnd
+    for (const { from, to, low, high } of openings) {
+      sidePanel(start, from, 1.16, sideTop)
+      sidePanel(from, to, 1.16, low)
+      sidePanel(from, to, high, sideTop)
+      start = to
+    }
+    sidePanel(start, sectionEnd, 1.16, sideTop)
+
+    for (const x of seatRows) {
+      b.box(x, 2.13, s * 2.08, 1.42, .05, .13, 0, 0x879a9e)
+      for (const z of [seatZ - .61, seatZ]) {
+        b.box(x - .22, floorY, s * z, .43, .40, .15, 0, frame)
+        b.box(x, 1.57, s * z, .78, .16, .55, 0, 0x327489)
+        b.box(x - .36, 1.69, s * z, .17, .82, .55, 0, 0x295970, 0x4794a4)
+      }
+    }
+    b.box(0, 3.76, s * .75, 12.02, .04, .13, 0, 0xfff6d8)
+
     for(const k of [-1,1]) {
-      b.box(k*5.06,1.18,s*2.134,1.94,2.57,.1,0,accent)
-      for(const door of [-1,1])b.box(k*5.06+door*.46,2.12,s*2.2,.72,1.2,.045,0,glass)
-      b.box(k*5.06,1.19,s*2.2,.044,2.5,.04,0,frame)
+      b.box(k * doorX, floorY - .045, s * (doorZ - .13), 1.92, .045, .28, 0, 0xb9c6c5)
+      for (const jamb of [-1, 1]) {
+        b.box(k * doorX + jamb * (railcarDoorHalfWidth + .044), floorY, s * 2.09, .088, doorTop - floorY, .135, 0, frame)
+        b.box(k * doorX + jamb * (railcarDoorHalfWidth + .17), floorY, s * 1.81, .044, 2.54, .044, 0, 0xb8c9ca)
+      }
+      b.box(k * doorX, doorTop, s * 2.03, 1.95, .06, .15, 0, frame)
       b.box(k*4.8,.26,0,3.52,.68,3.38,0,frame)
       for(const ax of [-1,1])b.box(k*4.8+ax*1.06,0,s*wheelOffset,.85,.85,.22,0,0x303636)
     }
-    b.box(0,1.73,s*2.16,8.06,.21,.03,0,accent)
+
+    for (const direction of [-1, 1]) {
+      const leaf = new Batch('train-door')
+      const seam = .014, width = railcarDoorHalfWidth - seam
+      for (const k of [-1, 1]) {
+        const x = k * doorX + direction * (railcarDoorHalfWidth + seam) / 2
+        const z = s * 2.005
+        leaf.box(x, floorY, z, width, .95, .09, 0, accent)
+        leaf.box(x, 3.25, z, width, doorTop - 3.25, .09, 0, accent)
+        for (const edge of [-1, 1]) {
+          leaf.box(x + edge * (width - .105) / 2, 2.15, z, .105, 1.1, .09, 0, frame)
+        }
+        leaf.box(x - direction * .29, 1.83, z, .045, .14, .13, 0, 0xdbd6bc)
+      }
+      const mesh = leaf.mesh()
+      mesh.castShadow = false
+      doorLeaves.push({ mesh, side: s, direction })
+    }
+  }
+  b.box(0, floorY - .15, 0, 13.42, .15, 4.26, 0, 0x49636a)
+  b.box(0, floorY, 0, 2 * endX, .006, 2 * aisleHalfWidth, 0, 0x7d8c8a)
+  b.box(0, 3.80, 0, 13.42, .10, 3.71, 0, 0xd7dfdb)
+  for (const s of [-1, 1]) {
+    b.box(s * (endX + .06), floorY, 0, .12, 2.60, 3.99, 0, 0xc9d4d0)
+    b.box(s * (endX - .012), floorY, 0, .024, 2.52, 1.02, 0, 0x5e7d85)
   }
   b.box(0,.42,0,6,.47,3,0,0x3e4e53)
   b.box(0,4.27,0,7.8,.29,2.5,0,0x9ca7a9)
   for(let j=-4;j<=4;j++)b.box(j*.75,4.56,0,.4,.06,2.17,0,0x59676d)
   const car=b.mesh()
   car.castShadow=false
+  car.add(...doorLeaves.map(door => door.mesh))
+  railcarDoors.set(car, doorLeaves)
   return car
 }

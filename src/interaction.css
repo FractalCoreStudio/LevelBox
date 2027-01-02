@@ -1,0 +1,32 @@
+#inspector .lb-info, #popup .lb-info, .lb-info {
+  display:inline-flex; flex:0 0 21px; align-items:center; justify-content:center;
+  height:21px; width:21px; margin-inline:3px; border-radius:50%; vertical-align:middle;
+  cursor:pointer; color:#aeb9c4; padding:0; background:transparent
+}
+:is(#inspector,#popup) .lb-info svg {color:inherit;pointer-events:none}
+:is(#inspector,#popup) .lb-info:is(:hover,:focus-visible,[aria-expanded=true]) {color:var(--green);background:#b4fa6821}
+.lb-info-line {display:flex;align-items:center;gap:4px}
+.lb-info-line>:first-child{min-width:0;flex:1}
+#inspector .surface:has(>.lb-info-title){position:relative}
+#inspector .surface>.lb-info-title{position:absolute;top:12px;right:39px}
+#inspector .surface:has(>.lb-info-title)>.title strong{padding-right:28px}
+.lb-explanation {margin:6px 0 10px;padding:8px 10px;border-left:2px solid #baf36a99;background:#ffffff08;font-size:12px;line-height:1.55;color:#dce1e5;white-space:normal;overflow-wrap:anywhere;grid-column:1/-1}
+#inspector .surface>.lb-explanation{margin:0 12px 4px}
+.walking #modes button[data-a=travel][aria-pressed=true] {color:#182114;background:var(--green);pointer-events:auto}
+.walking #modes [data-a=travel] svg {color:inherit}
+.walking #walk-help:has([data-a^=rail-]) {gap:8px 14px;padding:9px 13px;width:max-content;max-width:96vw;flex-wrap:wrap;justify-content:center}
+#walk-help:has([data-a^=rail-]) :is(strong,span,button):not([hidden]) {display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+#walk-help strong svg{color:var(--green)}
+#walk-help kbd {font-weight:600;font-size:11px;line-height:1.35;font-family:inherit;padding:2px 6px;border:1px solid #ffffff29;background:#ffffff0b;color:#e8eef4;border-radius:5px}
+#walk-help [data-a^=rail-]{padding:6px 9px;border-radius:7px;background:#b8f56e14}
+#walk-help [data-a^=rail-]:enabled:hover{background:#b8f56e28}
+#walk-help [data-a^=rail-]:disabled{color:#c3cbd3;background:#ffffff08;opacity:.68}
+#walk-help #rail-journey{max-width:min(240px,72vw);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:block;font-variant-numeric:tabular-nums;color:#9cddff}
+#walk-help #ride-speed{color:#e8eef4}
+#walk-help [hidden]{display:none!important}
+#walk-help:has([data-a="change-walk"]) button:has(kbd),#walk-help:has([data-a="change-walk"])>span {display:flex;align-items:center;gap:5px}
+#walk-help button[aria-pressed=true] kbd {background:#16201924;color:inherit}
+#walk-help button:has(kbd) span {color:inherit;padding:0}
+#popup[data-name=travel] .lb-options [data-a=bus-manager]{grid-column:1/-1;flex-direction:row;min-height:32px}
+#popup[data-name=travel] .lb-options [data-a=bus-manager] span{flex:none}
+@media(max-width:680px){#train-hud div{width:125px}}

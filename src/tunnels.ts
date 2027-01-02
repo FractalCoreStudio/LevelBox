@@ -207,23 +207,31 @@ export function cutFace(
 }
 
 export function boreFloor(tracks: Map<Route, Track>, x: number, z: number, feet: number, ground: number) {
+  let best=Infinity, result:number|undefined
   for (const [route, t] of tracks) {
     if (route.kind !== 'tunnel') continue
+    // The overlap of successive sample radii used to pick an earlier segment,
+    // even on straight grades. Use the closest projection on each bore.
+    let nearest=route.w*.48, projected:number|undefined
     for (let i = 1; i < t.length; i++) {
       const a = t[i - 1],
         b = t[i],
         dx = b.x - a.x,
         dz = b.z - a.z
       const fraction = ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)
-      if ((i===1 && fraction < -1e-6) || (i===t.length-1 && fraction > 1+1e-6)) continue
       const u=clamp(fraction)
-      const floor = lerp(a.y, b.y, u)
-      if (
-        Math.abs(floor - feet) > 1.45 ||
-        (ground > floor && Math.abs(feet - ground) < Math.abs(feet - floor))
-      )
-        continue
-      if (Math.hypot(x - a.x - u * dx, z - a.z - u * dz) < route.w * 0.48) return floor
+      const gap=Math.hypot(x-a.x-u*dx,z-a.z-u*dz)
+      if(gap>=nearest)continue
+      nearest=gap
+      const outside=(i===1&&fraction< -1e-6)||(i===t.length-1&&fraction>1+1e-6)
+      projected=outside?undefined:lerp(a.y,b.y,u)
+    }
+    if(projected===undefined)continue
+    const rise=Math.abs(projected-feet)
+    if(rise<=1.45 && !(ground>projected && Math.abs(feet-ground)<rise) && rise<best){
+      best=rise
+      result=projected
     }
   }
+  return result
 }

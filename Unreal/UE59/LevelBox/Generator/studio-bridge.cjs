@@ -9,7 +9,7 @@ let sample=''
 try{if(fs.statSync(samplePath).size<limit)sample='window.__lbTrafficSample="'+fs.readFileSync(samplePath).toString('base64')+'";'}catch{}
 const page=fs.readFileSync(path.join(__dirname,'LevelBoxStudio.html'),'utf8')
   .replace('<head>', '<head><script>'+sample+'window.__lbProject="'+data+'"</script>')
-let host,last=Date.now(),rev=0
+let host,last=Date.now(),rev=0,transferred
 function write(name,bytes) {
   const dst=path.join(dir,name)
   fs.writeFileSync(dst+'.tmp',bytes)
@@ -42,25 +42,45 @@ const server=http.createServer((req,res)=>{
     req.pipe(stream)
     return
   }
+  const focus=req.url==='/'+token+'/focus'
   const draft=req.url==='/'+token+'/draft'
-  if(!draft&&req.url!=='/'+token)return end(404)
-  if(!draft&&req.method==='GET'){
+  if(!focus&&!draft&&req.url!=='/'+token)return end(404)
+  if(!draft&&!focus&&req.method==='GET'){
     res.setHeader('Content-Type','text/html; charset=utf-8')
     last=Date.now()
     return end(200,page)
   }
   if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json')return end(403)
   const size=Number(req.headers['content-length'])
-  if(!Number.isSafeInteger(size)||size>limit||size<2)return end(413)
+  if(!Number.isSafeInteger(size)||size>(focus?98304:limit)||size<2)return end(413)
   let buf=[],n=0
   req.on('data',c=>{n+=c.length;if(n<=limit)buf.push(c)})
   req.on('end',()=>{
     try {
       if(n!==size||n>limit) return end(413)
       const bytes=Buffer.concat(buf), m=JSON.parse(bytes)
+      if(focus){
+        const s=m.station, point=p=>Array.isArray(p)&&p.length===3&&p.every(v=>Number.isFinite(v)&&Math.abs(v)<=1e7)
+        if(!Number.isSafeInteger(m.rev)||m.rev<1)return end(400)
+        if(s!==null&&(!s||typeof s.id!=='string'||!/^[a-zA-Z0-9]{1,48}$/.test(s.id)||
+          typeof s.handle!=='boolean'||!Number.isFinite(s.cm)||s.cm<1||s.cm>1000||
+          !point(s.origin)||!['left','right','top','bottom'].every(k=>Number.isInteger(s.tiles?.[k])&&s.tiles[k]>=0&&s.tiles[k]<=100)||
+          !Array.isArray(s.lines)||s.lines.length>384||!s.lines.every(l=>Array.isArray(l)&&l.length===3&&
+            [0,1,2,3].includes(l[0])&&point(l[1])&&point(l[2]))))return end(400)
+        write('focus.json',bytes)
+        last=Date.now()
+        return end(200)
+      }
       if(m.format!=='levelbox-1'||!Array.isArray(m.heights)||!Array.isArray(m.routes)||!Array.isArray(m.objects))return end(400)
-      if(draft){write('draft.json',bytes);last=Date.now();return end(200)}
+      if(draft){
+        write('draft.json',bytes)
+        if(transferred)write('draft-revision.txt',bytes.equals(transferred)?String(rev):'0')
+        last=Date.now()
+        return end(200)
+      }
       write('transfer-'+(++rev)+'.json',bytes)
+      transferred=bytes
+      write('draft-revision.txt',String(rev))
       write('revision.txt',String(rev))
       last=Date.now()
       end(200)

@@ -16,9 +16,9 @@ import { resample } from './planning'
 export const minWidth = 12,
   maxWidth = 180
 export function generatedRiver(s: Settings): Route | undefined {
-  if (!['coast', 'valley'].includes(s.land) || s.water < 8) return
+  if (!['coast', 'valley'].includes(s.land) || (s.riverWidth===undefined ? s.water < 8 : !s.riverWidth)) return
   const phase = s.seed === initial.seed ? 0 : rand(s.seed)() * 6.28
-  const w = Math.round(clamp(53 + (s.water - 35) * 0.95, minWidth, 100))
+  const w = Math.round(clamp(s.riverWidth??(53 + (s.water - 35) * 0.95), minWidth, 100))
   const r: Route = {
     id: 'river' + s.seed,
     kind: 'river',
@@ -32,7 +32,7 @@ export function generatedRiver(s: Settings): Route | undefined {
   for (let z = -500; z <= (s.land === 'coast' ? 400 : 500); z += 50) {
     const mouth=s.land==='coast'?clamp((z-80)/240):0
     const drift= Math.sin(z / 121 + phase)*61+Math.sin(z/79+phase*.6)*11
-    const x=20+(drift+10*noise(0,z,185,s.seed))*(1-mouth*mouth*.64)
+    const x=20+(drift+10*noise(0,z,185,s.seed))*(1-mouth*mouth*.64)*((s.riverWinding??100)/100)
     const reach = s.land === 'coast' ? clamp((z - 140) / 222) : 0
     const width = Math.round(
       clamp(w*(.78+.22*(z+500)/1000) + 6 * noise(x, z, 155, s.seed) + 64 * reach * reach * (3 - 2 * reach), minWidth, maxWidth),

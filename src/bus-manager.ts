@@ -60,7 +60,7 @@ export function manageLines(m:Project,v:View,save:(draft:BusLine[])=>void){
   if(key==='add'&&draft.length<8)create()
   if(key==='delete'){draft.splice(active,1);active=Math.max(0,active-1)}
   if(key==='save'){
-    const valid=lines({...m,busLines:draft.map(d=>({...d,enabled:true}))},v.world.tracks,v.world.junctions)
+    const valid=lines({...m,busLines:draft.map(d=>({...d,enabled:true}))},v.world.tracks,v.world.junctions,v.world.access.parkingMouths)
     for(const [i,r] of draft.entries()){
       r.name=r.name.trim()
       if(!r.name||r.stops.length<2||!valid.some(l=>l.id===r.id)){

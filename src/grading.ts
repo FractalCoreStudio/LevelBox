@@ -1,7 +1,7 @@
 import { boundsOf } from './model'
 import { type Route, type Project, STEP, lerp, clamp, edgeWidth } from './model'
 import type { Track, Node3, Junction } from './network'
-import { pathProfile, type Section } from './paths'
+import { pathEdge, pathProfile, type Section } from './paths'
 import { smoothProfile } from './profiles'
 const ease = (v: number) => {
   const u = clamp(v)
@@ -272,6 +272,61 @@ export function gradedSurface(m: Project, tracks: Map<Route, Track>, paths?: Map
   if (paths && walkways.length) {
     const adjusted = padHeights.slice()
     const touched = new Float64Array(padHeights.length).fill(Infinity)
+    const protectDeck = (a: ReturnType<typeof pathEdge>, b: typeof a, c: typeof a, cycle: boolean) => {
+      const dx = b.x - a.x, dz = b.z - a.z, ex = c.x - a.x, ez = c.z - a.z
+      const area = dx * ez - dz * ex
+      if (Math.abs(area) < 1e-8) return
+      const gx = ((b.y - a.y) * ez - (c.y - a.y) * dz) / area
+      const gz = (dx * (c.y - a.y) - ex * (b.y - a.y)) / area
+      const left = clamp(Math.floor((Math.min(a.x, b.x, c.x) - xMin) / STEP), 0, nx - 1)
+      const right = clamp(Math.floor((Math.max(a.x, b.x, c.x) - xMin) / STEP), 0, nx - 1)
+      const northRow = clamp(Math.floor((Math.min(a.z, b.z, c.z) - north) / STEP), 0, nz - 1)
+      const southRow = clamp(Math.floor((Math.max(a.z, b.z, c.z) - north) / STEP), 0, nz - 1)
+      for (let j = northRow; j <= southRow; j++) for (let k = left; k <= right; k++) {
+        const x = xMin + k * STEP, z = north + j * STEP
+        const id = j * (nx + 1) + k, stride = nx + 1
+        for (const reverse of [false, true]) {
+          const x0 = reverse ? x + STEP : x, z0 = reverse ? z + STEP : z, step = reverse ? -STEP : STEP
+          const corners = reverse ? [id + stride + 1, id + stride, id + 1] : [id, id + 1, id + stride]
+          const movable = corners.map(i => padHeights[i] > 0 && top[i] === Infinity && best[i] > STEP)
+          if (!cycle && !movable.some(Boolean)) continue
+          const ceiling = (u: number, v: number) => a.y + gx * (x0 + u * step - a.x) + gz * (z0 + v * step - a.z) - .12
+          if (adjusted[corners[0]] <= ceiling(0, 0) && adjusted[corners[1]] <= ceiling(1, 0) && adjusted[corners[2]] <= ceiling(0, 1)) continue
+          // Clip the two planar surfaces in XZ. Any high point in their overlap
+          // is at a vertex of this polygon, regardless of the terrain diagonal.
+          let poly = [a, b, c].map(p => ({ u: (p.x - x0) / step, v: (p.z - z0) / step }))
+          const edges: ((p: { u: number; v: number }) => number)[] = [p => p.u, p => p.v, p => 1 - p.u - p.v]
+          for (const edge of edges) {
+            const input = poly
+            poly = []
+            for (const [i, p] of input.entries()) {
+              const q = input[i + 1] ?? input[0], f = edge(p), g = edge(q)
+              if (f >= 0) poly.push(p)
+              if ((f < 0 && g > 0) || (f > 0 && g < 0)) {
+                const t = f / (f - g)
+                poly.push({ u: lerp(p.u, q.u, t), v: lerp(p.v, q.v, t) })
+              }
+            }
+          }
+          for (const {u, v} of poly) {
+            const weights = [Math.max(0, 1 - u - v), Math.max(0, u), Math.max(0, v)]
+            const ground = corners.reduce((sum, i, n) => sum + weights[n] * adjusted[i], 0)
+            const cut = ground - ceiling(u, v)
+            if (cut <= 0) continue
+            const free = weights.reduce((sum, w, n) => sum + (movable[n] ? w * w : 0), 0)
+            // A narrow path may share a cell with the road apron. Shave the
+            // high corner there too, rather than excavating a remote corner
+            // that contributes almost nothing at this point on the deck.
+            const share = cycle && free < .5
+            const canCut = (n: number) => movable[n] || share && padHeights[corners[n]] > 0
+            const total = share ? weights.reduce((sum, w, n) => sum + (canCut(n) ? w * w : 0), 0) : free
+            if (total < .025) continue
+            for (const [n, i] of corners.entries()) if (canCut(n))
+              adjusted[i] = cycle ? Math.max(.01, adjusted[i] - cut * weights[n] / total) : adjusted[i] - cut * weights[n] / total
+          }
+        }
+      }
+    }
     for (const r of walkways) {
       const { profile } = pathProfile(surface, r, tracks, m)
       paths.set(r, profile)
@@ -294,10 +349,23 @@ export function gradedSurface(m: Project, tracks: Map<Route, Track>, paths?: Map
             touched[id] = margin
             const weight = ease((margin - STEP * 1.28) / (STEP * .37))
             const slope = (b.y-a.y) / run
-            const level = a.y + slope * along + lerp(a.bank??0,b.bank??0,clamp(along/run))*across - .17
+            const endpoint = r.kind === 'bike' && (i === 1 && a.lip && along < 0 ||
+              i === profile.length - 1 && b.lip && along > run)
+            const level = a.y + slope * (endpoint ? clamp(along, 0, run) : along) +
+              lerp(a.bank??0,b.bank??0,clamp(along/run))*across - .17
             adjusted[id] = lerp(level,h,weight)
           }
         }
+      }
+    }
+    for (const [r, profile] of paths) {
+      if (r.stairs === 'manual') continue
+      for (let i = 1; i < profile.length; i++) {
+        const a = profile[i - 1], b = profile[i]
+        const leftA = pathEdge(a, -r.w / 2), rightA = pathEdge(a, r.w / 2)
+        const leftB = pathEdge(b, -r.w / 2), rightB = pathEdge(b, r.w / 2)
+        protectDeck(leftA, rightA, rightB, r.kind === 'bike')
+        protectDeck(rightB, leftB, leftA, r.kind === 'bike')
       }
     }
     surface.heights = adjusted

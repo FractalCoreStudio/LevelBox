@@ -3,7 +3,7 @@ import {analyzeNetwork,roadProfile,shift,type Track} from './network'
 import {gradedSurface} from './grading'
 import {clear,isBuilding} from './planning'
 import {facade,walkAccess} from './access'
-import {parkingLip} from './connections'
+import {frontageLip} from './connections'
 
 // Called once on new town candidates, before trees and stable object IDs.
 // Never resite user buildings, saved projects or hand-painted streets.
@@ -15,14 +15,8 @@ export function siteTown(m:Project){
   const {junctions}=analyzeNetwork(tracks,m.settings.size/1000)
   function check(){
     const ground=gradedSurface(m,tracks)
-    const {doors}=walkAccess(m,tracks,junctions,ground)
-    return parcels.filter(o=>{
-      if(o.kind!=='parking')return !doors.get(o)?.link
-      const lip=parkingLip(o,tracks)
-      if(!lip)return true
-      const x=o.x-Math.sin(o.angle)*o.d/2,z=o.z+Math.cos(o.angle)*o.d/2
-      return Math.abs(height(ground,x,z)-lip.y)>.65+lip.gap*.23
-    })
+    const {doors,frontages}=walkAccess(m,tracks,junctions,ground)
+    return parcels.filter(o=>o.kind==='parking'?!frontages.has(o):!doors.get(o)?.link)
   }
   const pending=new Set(check())
   if(!pending.size)return
@@ -51,6 +45,7 @@ export function siteTown(m:Project){
       const site=shift(p,side*(edgeWidth(road,side)+4+o.d/2))
       const q:Item={...o,x:site.x,z:site.z,angle:p.angle+(side>0?Math.PI:0),source:road.id}
       if(Math.abs(height(m,q.x,q.z)-p.y)>1.65||
+         (q.kind==='parking'&&!frontageLip(q,tracks,junctions,1000/m.settings.size))||
          taken.some(b=>dist(q,b)<.51*(Math.hypot(q.w,q.d)+Math.hypot(b.w,b.d)))||!clear(m,q))continue
       Object.assign(o,q)
       taken.push(o)

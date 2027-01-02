@@ -131,21 +131,23 @@ try {
   assert.deepEqual((await project()).heights, baseline.heights)
   console.log('River drag, select, narrow, undo and restoration OK')
   await click('tool-road')
-  await key('lanes').selectOption('5')
+  await page.locator('label:has([data-k="lanes"][value="5"])').click()
+  await page.locator('[data-fold="road-advanced"] > summary').click()
   await key('forwardLanes').selectOption('2')
   await line([
     [225, 300],
     [790, 300],
   ])
   await click('tool-rail')
-  await key('tracks').selectOption('4')
+  await page.locator('label:has([data-k="tracks"][value="4"])').click()
   await line([
     [215, 552],
     [778, 552],
   ])
   await click('tool-select')
   await page.mouse.click(440, 300)
-  await key('lanes').selectOption('8')
+  await page.locator('label:has([data-k="lanes"][value="8"])').click()
+  await page.locator('[data-fold="road-advanced"] > summary').click()
   await key('forwardLanes').selectOption('5')
   await click('traffic')
   await capture('Lanes-05')

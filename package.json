@@ -1,6 +1,6 @@
 {
   "name": "levelbox",
-  "version": "0.13.0",
+  "version": "0.14.0-preview.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 3000 --strictPort",
     "test": "node tests/editor.mjs",
+    "test:snapping": "node tests/snapping.mjs",
     "test:roads": "node tests/roads.mjs",
     "test:grade-model": "esbuild tests/grade-model.ts --bundle --platform=node --format=esm --outfile=test-results/grade.mjs && node test-results/grade.mjs",
     "test:landforms": "node tests/landforms.mjs",
@@ -23,6 +24,7 @@
     "test:mobility": "node tests/mobility.mjs",
     "test:transit-quality": "esbuild tests/transit-quality-model.ts --bundle --platform=node --format=cjs --outfile=test-results/transit-quality.cjs && node test-results/transit-quality.cjs",
     "test:paths": "node tests/paths.mjs",
+    "test:cycle-surface-model": "esbuild tests/cycle-surface-model.ts --bundle --platform=node --format=esm --outfile=test-results/cycle-surface-model.mjs && node test-results/cycle-surface-model.mjs",
     "test:studio": "node tests/studio.mjs",
     "test:studio-model": "esbuild tests/studio-model.ts --bundle --platform=node --format=esm --outfile=test-results/studio-model.mjs && node test-results/studio-model.mjs",
     "test:network": "node tests/network.mjs",

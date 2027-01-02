@@ -62,6 +62,36 @@ export function paintBeach(m:Project,stroke:Point[],profile:BeachProfile,radius:
   if(anchors.length>=2)return drawBeach(anchors.slice(0,512),profile)
 }
 
+// The terrain grid, the local coastal mesh and the inspector use one profile.
+// All lengths are in authored coordinates. unit is metres per coordinate.
+export function beachSample(profile:BeachProfile,distance:number,ground:number,unit:number){
+  const span=ground<0?profile.shelf:profile.width
+  const blend=clamp(1-(distance-span)/Math.max(span*.32,STEP))
+  const target=ground<0?-Math.max(.06/unit,profile.drop*Math.min(distance/span,1.3)):
+    Math.min(ground,(.14+Math.min(3.2,distance*unit*.07))/unit)
+  return {mix:blend*blend*(3-2*blend),target}
+}
+
+export function beachReach(a:Sample,b:Sample){
+  const left=beachProfile(a),right=beachProfile(b)
+  const span=Math.max(left.width,left.shelf,right.width,right.shelf)
+  return span+Math.max(span*.32,STEP)
+}
+
+// For each grid row, only scan the part of the segment that can touch it.
+// This also bounds the raster work for a long diagonal with just two knots.
+export function beachBand(a:Point,b:Point,pad:number,x0:number,z0:number,step:number,nx:number,nz:number,
+  visit:(i:number,j:number)=>void){
+  const dx=b.x-a.x,dz=b.z-a.z
+  for(let j=Math.max(0,Math.ceil((Math.min(a.z,b.z)-pad-z0)/step));j<=Math.min(nz,(Math.max(a.z,b.z)+pad-z0)/step);j++){
+    const z=z0+j*step, za=z-a.z
+    const t0=dz?clamp((za-Math.sign(dz)*pad)/dz):0
+    const t1=dz?clamp((za+Math.sign(dz)*pad)/dz):1
+    const x1=a.x+t0*dx,x2=a.x+t1*dx
+    for(let i=Math.max(0,Math.ceil((Math.min(x1,x2)-pad-x0)/step));i<=Math.min(nx,(Math.max(x1,x2)+pad-x0)/step);i++)visit(i,j)
+  }
+}
+
 // Rasterize only the strip touched by a segment. A grid vertex is written
 // once, even at a tight bend or when the input contains short segments.
 export function beachCells(m:Project,r:Route,visit:(index:number,mix:number,target:number)=>void){
@@ -71,22 +101,16 @@ export function beachCells(m:Project,r:Route,visit:(index:number,mix:number,targ
   const closest=new Map<number,{distance:number;mix:number;target:number}>()
   for(let s=1;s<r.points.length;s++){
     const a=r.points[s-1],b=r.points[s],dx=b.x-a.x,dz=b.z-a.z,ll=dx*dx+dz*dz
-    const pad=Math.max(a.width!,b.width!,a.shelf!,b.shelf!)*1.32+STEP
+    const pad=beachReach(a,b)
     if(!ll||!Number.isFinite(pad))continue
-    for(let j=Math.max(0,Math.ceil((Math.min(a.z,b.z)-pad-north)/STEP));j<=Math.min(nz,(Math.max(a.z,b.z)+pad-north)/STEP);j++){
-      const z=north+j*STEP
-      for(let i=Math.max(0,Math.ceil((Math.min(a.x,b.x)-pad-min)/STEP));i<=Math.min(nx,(Math.max(a.x,b.x)+pad-min)/STEP);i++){
-        const x=min+i*STEP,k=j*(nx+1)+i,t=clamp(((x-a.x)*dx+(z-a.z)*dz)/ll)
-        const distance=Math.hypot(x-a.x-t*dx,z-a.z-t*dz)
-        if(distance>pad||distance>=(closest.get(k)?.distance??Infinity))continue
-        const wet=ground[k]<0,span=wet?lerp(a.shelf!,b.shelf!,t):lerp(a.width!,b.width!,t)
-        const u=distance/span,blend=clamp(1-(distance-span)/Math.max(span*.32,STEP))
-        if(!blend||!onMap(m,x,z))continue
-        const target=wet?-Math.max(.06/unit,lerp(a.drop!,b.drop!,t)*Math.min(u,1.3)) :
-          Math.min(ground[k],(.14+Math.min(3.2,distance*unit*.07))/unit)
-        closest.set(k,{distance,target,mix:blend*blend*(3-2*blend)})
-      }
-    }
+    beachBand(a,b,pad,min,north,STEP,nx,nz,(i,j)=>{
+      const x=min+i*STEP,z=north+j*STEP,k=j*(nx+1)+i,t=clamp(((x-a.x)*dx+(z-a.z)*dz)/ll)
+      const distance=Math.hypot(x-a.x-t*dx,z-a.z-t*dz)
+      if(distance>pad||distance>=(closest.get(k)?.distance??Infinity))return
+      const {mix,target}=beachSample(mixBeach(a,b,t),distance,ground[k],unit)
+      if(!mix||!onMap(m,x,z))return
+      closest.set(k,{distance,target,mix})
+    })
   }
   let affected=0
   for(const [k,v] of closest){

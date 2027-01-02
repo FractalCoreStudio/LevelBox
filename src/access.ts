@@ -1,5 +1,5 @@
 import { onMap } from './model'
-import { bands, corners, sideGap } from './edges'
+import { bands, corners, sideGap, streetApproaches } from './edges'
 import {
   type Item,
   type Point,
@@ -11,10 +11,10 @@ import {
   lerp,
   nearest,
 } from './model'
-import { type Junction, type Track, shift, atDistance, isBridge, crossingApproach } from './network'
+import { type Junction, type Track, shift, atDistance, isBridge, crossingBands, sidewalkLift } from './network'
 import { pathProfile } from './paths'
 import { footprint, isBuilding } from './planning'
-import { frontageLip, parkingHeight, asphaltLift, type Lip } from './connections'
+import { frontageLip, parkingAccess, parkingHeight, parkingMouthHalf, asphaltLift, type Lip, type ParkingMouth } from './connections'
 
 export type GroundPoint = Point & { y: number }
 export type WalkSpan = {
@@ -37,7 +37,7 @@ export type Entrance = {
   route?: Route
   length: number
 }
-export type Access = { doors: Map<Item, Entrance>; spans: WalkSpan[]; frontages:Map<Item,Lip> }
+export type Access = { doors: Map<Item, Entrance>; spans: WalkSpan[]; frontages:Map<Item,Lip>; parkingMouths: Map<Route, ParkingMouth[]> }
 export const facade = (o: Item) => ['shop', 'tower', 'house'].includes(o.kind)
 const wallAngles = { front: 0, right: -Math.PI / 2, back: Math.PI, left: Math.PI / 2 }
 function entry(m: Project, o: Item, face: keyof typeof wallAngles, percent = o.doorOffset ?? 0): Entrance {
@@ -62,6 +62,7 @@ export function walkAccess(
 ): Access {
   const doors = new Map<Item, Entrance>(),
     frontages = new Map<Item,Lip>(),
+    parkingMouths = new Map<Route, ParkingMouth[]>(),
     spans: WalkSpan[] = []
   for (const route of m.routes) {
     if (route.kind === 'foot' || route.kind === 'pier') {
@@ -75,35 +76,24 @@ export function walkAccess(
     if (route.kind !== 'road' && route.kind !== 'rail') continue
     const t = tracks.get(route)!
     const nodes = junctions.filter((j) => j.links.some((l) => l.route === route))
+    const crossings = crossingBands(route, nodes)
     const offsets: number[] = []
     for (const side of [-1, 1]) {
       const lane = bands(route, side).find((l) => l.kind === 'foot')
       if (!lane) continue
       const u = side * (lane.offset + 1.5)
       offsets.push(u)
-      const points = t.map((p) => ({ ...shift(p, u), y: p.y + 0.18 }))
+      const points = t.map(p => ({ ...shift(p, u), y: p.y + sidewalkLift(route, crossings, p.length) }))
       for (let i = 1; i < t.length; i++) {
-        if (nodes.some((j) => sideGap(j, route, t[i - 1], t[i], side))) continue
+        if (nodes.some((j) => sideGap(tracks, j, route, t[i - 1], t[i], side))) continue
         spans.push({ a: points[i - 1], b: points[i], width: 3, route, elevated: isBridge(route, t[i - 1]) || isBridge(route, t[i]) })
       }
     }
-    if (route.kind === 'rail' || route.crosswalk === false || offsets.length < 2) continue
-    for (const j of nodes) {
-      if (j.kind === 'crossing' || j.continuation) continue
-      const l = j.links.find((l) => l.route === route)!
-      for (const sign of [-1, 1]) {
-        const d = l.at + sign * (j.radius + 1.6)
-        if (d < 1.6 || d > t.at(-1)!.length - 1.6 || !crossingApproach(graded, route, t, d)) continue
-        const base = atDistance(t, d)
-        base.y += 0.18
-        spans.push({
-          a: shift(base, offsets[0]),
-          b: shift(base, offsets[1]),
-          width: 2.4,
-          route,
-          crossing: true,
-        })
-      }
+    for (const { d, zebra } of streetApproaches(graded, route, t, nodes)) {
+      if (!zebra) continue
+      const base = atDistance(t, d)
+      base.y += 0.18
+      spans.push({ a: shift(base, offsets[0]), b: shift(base, offsets[1]), width: 2.4, route, crossing: true })
     }
   }
 
@@ -118,17 +108,28 @@ export function walkAccess(
   const lots = m.objects.filter(isBuilding)
   const roads = m.routes.filter((r) => r.kind === 'road' || r.kind === 'rail')
   for (const o of lots) {
-    if (o.kind==='parking'||(o.kind==='stop'&&o.attached)) {
-      const lip=frontageLip(o,tracks,junctions)
+    const driveway=o.kind==='parking'||o.kind==='konbini'
+    const carAccess=driveway?parkingAccess(graded,o,tracks,junctions):undefined
+    if (carAccess||o.kind==='parking'||(o.kind==='stop'&&o.attached)) {
+      const lip=driveway?carAccess:frontageLip(o,tracks,junctions)
       if(!lip)continue
       frontages.set(o,lip)
+      if (driveway) {
+        const mouths = parkingMouths.get(lip.road) ?? []
+        mouths.push({ at: lip.at, side: lip.side, half: parkingMouthHalf(o, 1000 / m.settings.size) })
+        parkingMouths.set(lip.road, mouths)
+      }
       const walk=bands(lip.road,lip.side).find(b=>b.kind==='foot')
       if(!walk)continue
       const center=shift(atDistance(tracks.get(lip.road)!,lip.at),lip.side*(walk.offset+1.5))
       const link={x:center.x,z:center.z,y:lip.y}
       const ent=entry(graded,o,'front',0)
-      ent.door.y=o.kind==='parking'?parkingHeight(graded,o,lip,0,o.d/2):lip.y
-      const step={x:lip.x,z:lip.z,y:lip.y+(o.kind==='parking'?asphaltLift:0)}
+      if(o.kind==='konbini'){
+        ent.door.x=o.x-Math.sin(o.angle)*o.d*.073
+        ent.door.z=o.z+Math.cos(o.angle)*o.d*.073
+      }
+      ent.door.y=driveway?parkingHeight(graded,o,lip,0,o.d/2):lip.y
+      const step={x:lip.x,z:lip.z,y:lip.y+(driveway?asphaltLift:0)}
       doors.set(o,{...ent,step,link,route:lip.road,length:dist(ent.door,step)+dist(step,link)})
       continue
     }
@@ -199,5 +200,5 @@ export function walkAccess(
     }
     doors.set(o, chosen)
   }
-  return { doors, spans, frontages }
+  return { doors, spans, frontages, parkingMouths }
 }

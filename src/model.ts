@@ -98,6 +98,8 @@ export type Route = Profile & {
   tileFade?:boolean
   seed?:number
   rise?:number
+  flank?:number
+  ruggedness?:number
   cover?:number
   trail?:TrailPlan['trail']
   recipe?:TrailPlan
@@ -172,6 +174,10 @@ export type Item = Point & {
 }
 export type Entity = Route | Item
 export type Settings = {
+  rangeWidth?:number
+  rolling?:number
+  riverWidth?:number
+  riverWinding?:number
   coastWidth?:number
   cliffs?:number
   datum?:number
@@ -227,7 +233,13 @@ export type Project = {
   objects: Item[]
 }
 /** Per-tile generation overrides, persisted in Project.tiles.settings under "x,z" keys. */
-export type TileSettings = Partial<Settings> & { trees?:boolean; roads?:boolean; houses?:boolean }
+export const tileLandscapes = {auto:'Zufällig', coast:'Küste', mountains:'Gebirge', valley:'Tal', hills:'Hügelland', basin:'Seenplatte', flat:'Ebene'} as const
+export const tileBiomes = {auto:'Passend', temperate:'Gemäßigt', alpine:'Alpin', tropical:'Tropisch', dry:'Trocken'} as const
+export type TileLandscape = keyof typeof tileLandscapes
+export type TileBiome = keyof typeof tileBiomes
+export type TileSettings = Partial<Settings> & {
+  landscape?:TileLandscape; biome?:TileBiome; trees?:boolean; roads?:boolean; houses?:boolean
+}
 export const initial: Settings = {
   land: 'coast',
   seed: 28471,
@@ -347,20 +359,34 @@ export function extendWorld(m:Project,side:'left'|'right'|'top'|'bottom'|Plot) {
   m.heights=merged
   composeRivers(m)
 }
+// Fine patches belong only to the derived, graded surface. Keep them out of
+// project JSON, history and the source grid used for grading the next build.
+export const surfacePatches = new WeakMap<Project, Map<number, Float64Array>>()
 export function height(p: Project, x: number, z: number) {
   const {min,nx,north,nz}=boundsOf(p)
-  const u = clamp((x - min) / STEP, 0, nx - 0.00001),
-    v = clamp((z - north) / STEP, 0, nz - 0.00001)
-  const i = Math.floor(u),
-    j = Math.floor(v),
-    t = j * (nx + 1) + i,
-    a = u - i,
-    b = v - j,
-    H = p.heights
+  const u=clamp((x-min)/STEP,0,nx),v=clamp((z-north)/STEP,0,nz)
+  const i=Math.min(Math.floor(u),nx-1),j=Math.min(Math.floor(v),nz-1)
+  const t=j*(nx+1)+i
+  let a=u-i,b=v-j
+  const patches=surfacePatches.get(p)
+  let patch=patches?.get(t)
+  if(patches&&!patch){
+    // At an exposed edge of a sparse map, the default cell can be a hole.
+    if(i>0&&a<1e-10&&(patch=patches.get(t-1)))a=1
+    else if(j>0&&b<1e-10&&(patch=patches.get(t-nx-1)))b=1
+  }
+  if(patch){
+    const stride=Math.sqrt(patch.length), n=stride-1
+    const u=a*n,v=b*n,i=Math.min(Math.floor(u),n-1),j=Math.min(Math.floor(v),n-1)
+    return triangleHeight(patch,j*stride+i,stride,u-i,v-j)
+  }
+  return triangleHeight(p.heights,t,nx+1,u-i,v-j)
+}
+export function triangleHeight(H:ArrayLike<number>,t:number,stride:number,a:number,b:number) {
   // Same diagonal as the triangles rendered by the terrain mesh.
   return a + b <= 1
-    ? H[t] + (H[t + 1] - H[t]) * a + (H[t + nx + 1] - H[t]) * b
-    : H[t + nx + 2] + (H[t + nx + 1] - H[t + nx + 2]) * (1 - a) + (H[t + 1] - H[t + nx + 2]) * (1 - b)
+    ? H[t] + (H[t + 1] - H[t]) * a + (H[t + stride] - H[t]) * b
+    : H[t + stride + 1] + (H[t + stride] - H[t + stride + 1]) * (1 - a) + (H[t + 1] - H[t + stride + 1]) * (1 - b)
 }
 export function generateHeight(s: Settings, legacyRiver = false,shapes?:Route[]) {
   const { seed, land } = s,
@@ -395,7 +421,7 @@ export function generateHeight(s: Settings, legacyRiver = false,shapes?:Route[])
         const [x,z,,h]=peaks[idx]
         return {x:clamp(x,-490,490),z:clamp(z,-490,490),peak:Math.round(h*s.relief/65)}
       })
-      const width=Math.round(g.reduce((v,k)=>v+peaks[k][2],0)/g.length*.82)
+      const width=clamp(Math.round(g.reduce((v,k)=>v+peaks[k][2],0)/g.length*.82*((s.rangeWidth??100)/100)),15,350)
       const r=makeShape('ridge',anchors,seed+i,width,anchors[0].peak)
       r.id='range'+seed+'a'+i
       r.generatedPlot=[0,0]
@@ -417,7 +443,7 @@ export function generateHeight(s: Settings, legacyRiver = false,shapes?:Route[])
         m = Math.max(m, k ** 1.45 * h)
       }
       const ridge = m * (1 + 0.53 * f + 0.11 * detail) + smooth(m / 48) * (17 * n(62) + 6 * detail)
-      const floor = (s.datum??12) + f * 10 + 5 * n(234) + detail * 1.1
+      const floor = (s.datum??12) + (f * 10 + 5 * n(234) + detail * 1.1)*((s.rolling??100)/100)
       let y = floor + ((ridge + 5 * f) * s.relief) / 65
       if (land === 'flat') y = s.datum??12
       else if (land === 'mountains') {
@@ -591,6 +617,7 @@ export function develop(
   rng: () => number,
   kind: 'mixed' | 'house' | 'shop' = 'mixed',
   center?: Point,
+  maxElevation=31,
 ) {
   const samples = samplePath(r.points, 3)
   for (const side of [1, -1]) {
@@ -611,7 +638,7 @@ export function develop(
       if (
         !onMap(m,x-22,z-22) || !onMap(m,x+22,z+22) ||
         height(m, x, z) < 6 ||
-        height(m, x, z) > 31 ||
+        height(m, x, z) > maxElevation ||
         (center && t > 238) ||
         nearRoad(m, { x, z }, Math.max(w, d) * 0.51 + 1) ||
         nearObject(m, { x, z }, w * 0.46) ||
@@ -633,12 +660,13 @@ export function develop(
       })
       const owner=m.objects.at(-1)!
       if(m.settings.autoLots!==false && ['tower','shop'].includes(owner.kind) && r.kind==='road'){
-        const at=w/2+13
-        const lot={x:x+Math.cos(angle)*at,z:z+Math.sin(angle)*at}
+        const unit=1000/m.settings.size, width=26*unit, depth=18*unit
+        const at=w/2+width/2+3, setback=edgeWidth(r,side)+4+depth/2
+        const lot={x:b.x+Math.cos(angle)*at-Math.sin(angle)*side*setback,z:b.z+Math.sin(angle)*at+Math.cos(angle)*side*setback}
         if(onMap(m,lot.x,lot.z) && height(m,lot.x,lot.z)>2 && Math.abs(height(m,lot.x,lot.z)-height(m,x,z))<2 &&
-           !nearRoad(m,lot,7) && !nearObject(m,lot,8)){
-          m.objects.push({...lot,kind:'parking',w:18,d:13,h:1,angle:owner.angle,style:owner.style,source:r.id})
-          left+=21
+           !nearRoad(m,lot,depth*.5+2) && !nearObject(m,lot,width*.47)){
+          m.objects.push({...lot,kind:'parking',w:width,d:depth,h:1,angle:owner.angle,style:owner.style,source:r.id})
+          left+=width+3
         }
       }
     }

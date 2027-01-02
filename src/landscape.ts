@@ -41,8 +41,8 @@ export function applyLandscape(m:Project){
     forZone(m,r,(p,i)=>{
       if(r.shape==='pond'){
         if(nearRoad(m,p,5)||nearObject(m,p,3))return
-        const f=clamp(nearest(p,r).d/9)
-        delta.set(i,lerp(base[i],-7,f*(2-f))-base[i])
+        const f=clamp(nearest(p,r).d/(r.bank??9))
+        delta.set(i,lerp(base[i],-(r.depth??7),f*(2-f))-base[i])
         return
       }
       if(base[i]<=0)return
@@ -56,10 +56,10 @@ export function applyLandscape(m:Project){
       const n=(scale:number)=>noise(p.x,p.z,scale,r.seed??0)
       const k=clamp(1-Math.sqrt(nearestD)/r.w)
       if(!k)return
-      const rough=1+(.31*n(79)+.14*n(29)+.075*n(12))*clamp(h/60)
+      const rough=1+(.31*n(79)+.14*n(29)+.075*n(12))*clamp(h/60)*(r.ruggedness??100)/100
       const margin=r.tileFade&&r.generatedPlot?
         clamp((500-Math.max(Math.abs(p.x-r.generatedPlot[0]*1000),Math.abs(p.z-r.generatedPlot[1]*1000)))/70):1
-      const amount=h*k**1.65*rough*clamp(base[i]/6)*margin*margin*(3-2*margin)
+      const amount=h*k**((r.flank??165)/100)*rough*clamp(base[i]/6)*margin*margin*(3-2*margin)
       const other=delta.get(i)??0
       if(other>=0&&amount>other)delta.set(i,amount)
     })
@@ -132,7 +132,7 @@ export function refreshRegions(m:Project,prev?:Project){
   const ids=new Set(diff.map(r=>r.id))
   if(holes)for(const r of shapes)if(r.shape==='woods'||r.shape==='park'||r.shape==='beach')ids.add(r.id)
   m.objects=m.objects.filter(o=>!o.zone||!ids.has(o.zone)||m.quests?.some(q=>q.steps.includes(o.id!))||m.people?.some(p=>p.home===o.id||p.goal===o.id))
-  const areas=shapes.filter(r=>['woods','grassland','clearing'].includes(r.shape??''))
+  const areas=shapes.filter(r=>['woods','grassland','clearing','pond'].includes(r.shape??''))
   const trees=m.maskedTrees??[]
   m.maskedTrees=[]
   m.objects.push(...trees)

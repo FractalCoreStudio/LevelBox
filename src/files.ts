@@ -1,4 +1,4 @@
-import { busTarget, crops, meadows, isPlot } from './model'
+import { busTarget, crops, meadows, isPlot, tileLandscapes, tileBiomes } from './model'
 import {addLights} from './fixtures'
 import { boundsOf } from './model'
 import { jobs } from './people'
@@ -25,9 +25,11 @@ export function readProject(text: string): Project {
       if(p.tiles.settings!==undefined){
         if(!p.tiles.settings||typeof p.tiles.settings!=='object'||Array.isArray(p.tiles.settings))throw Error()
         for(const [key,v] of Object.entries(p.tiles.settings)){
-          if(!/^-?\d+,-?\d+$/.test(key)||!v||typeof v!=='object'||
+          if(!/^-?\d+,-?\d+$/.test(key)||!v||typeof v!=='object'||Array.isArray(v)||
             (v.seed!==undefined&&!valid(v.seed,0,999999))||
             (v.land!==undefined&&!['coast','mountains','valley','flat'].includes(v.land))||
+            (v.landscape!==undefined&&(typeof v.landscape!=='string'||!Object.hasOwn(tileLandscapes,v.landscape)))||
+            (v.biome!==undefined&&(typeof v.biome!=='string'||!Object.hasOwn(tileBiomes,v.biome)))||
             [v.density,v.relief,v.water].some(n=>n!==undefined&&!valid(n,0,100))||
             [v.trees,v.houses,v.roads].some(f=>f!==undefined&&typeof f!=='boolean'))throw Error()
         }
@@ -143,9 +145,13 @@ export function readProject(text: string): Project {
     if (cost > 50000) throw Error()
     const id = (s: string) => typeof s === 'string' && /^[a-zA-Z0-9]{1,48}$/.test(s)
     if(!valid(s.datum??12,3,80)||!valid(s.coastWidth??52,4,150)||!valid(s.cliffs??18,0,100))throw Error()
+    if(!valid(s.rangeWidth??100,25,150)||!valid(s.rolling??100,0,200)||
+       !valid(s.riverWidth??0,0,100)||!valid(s.riverWinding??100,0,200))throw Error()
     if(p.maskedTrees&&(!Array.isArray(p.maskedTrees)||p.maskedTrees.length>15000||p.maskedTrees.some(o=>o.kind!=='tree'||(o.zone!==undefined&&!id(o.zone))||!point(o)||!valid(o.w,.1,100)||!valid(o.d,.1,100)||!valid(o.h,.1,200)||!Number.isFinite(o.style)||!Number.isFinite(o.angle))))throw Error()
     if(p.shapes&&(!Array.isArray(p.shapes)||p.shapes.length>120||!p.shapes.every(r=>
       r.id&&id(r.id)&&r.kind==='foot'&&['beach','ridge','park','court','pond','district','woods','grassland','clearing'].includes(r.shape??'')&&
+      valid(r.flank??165,70,350)&&valid(r.ruggedness??100,0,150)&&
+      (r.shape!=='pond'||valid(r.depth??7,1,35)&&valid(r.bank??9,2,80))&&
       (r.palms===undefined||r.shape==='beach'&&typeof r.palms==='boolean')&&valid(r.w,1,350)&&valid(r.rise??70,0,460)&&valid(r.cover??75,0,100)&&
       Array.isArray(r.points)&&r.points.length>=2&&r.points.length<=66000&&r.points.every(point)&&
       Array.isArray(r.knots)&&r.knots.length>=(r.shape==='ridge'||r.shape==='beach'?2:3)&&r.knots.length<=512&&(r.shape!=='beach'||[...r.knots,...r.points].every(p=>valid(p.width??0,.1,180)&&valid(p.shelf??0,.1,180)&&valid(p.drop??0,.01,35)))&&r.knots.every(k=>point(k)&&valid(k.peak??0,0,460)&&

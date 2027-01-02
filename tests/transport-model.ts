@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { Color } from 'three'
 import { build } from '../src/geometry'
 import { generate, initial, boundsOf, height, STEP, type Route, dist } from '../src/model'
 import { analyzeNetwork, atDistance, crossingApproach, roadProfile } from '../src/network'
@@ -36,12 +37,18 @@ m.objects = [{ kind: 'parking', x: 25, z: 45, angle: .4, w: 32, d: 24, h: 1, sty
 const world = build(m)
 const lot = world.root.getObjectByName('buildings') as import('three').Mesh
 const coords = lot.geometry.getAttribute('position')
-let paving = 0
+const colors = lot.geometry.getAttribute('color'), tint = new Color()
+let paving = 0, curbWalls = 0
 for (let i = 0; i < coords.count; i++) {
   const delta = coords.getY(i) - height(world.graded, coords.getX(i), coords.getZ(i))
   assert(delta >= -.005, 'parking lot vertices must lie on or above the local surface')
-  if (delta < .14) paving++
+  const color = tint.fromBufferAttribute(colors, i).getHex()
+  if (color === 0x596165) {
+    assert(delta < .14, 'the parking asphalt must stay close to the terrain')
+    paving++
+  }
+  if (color === 0x9c9b91 && delta < .085) curbWalls++
 }
-assert(paving > coords.count * .85, 'the paving must stay close to the terrain')
+assert(paving > 0 && curbWalls > 0, 'the lot has a paved surface and curb walls reaching below it')
 assert(!world.access.doors.has(m.objects[0]))
 console.log('Switch alignment, safe crossings, continuous path grade and grounded parking passed')

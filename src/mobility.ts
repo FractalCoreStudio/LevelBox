@@ -1,6 +1,6 @@
 import * as T from 'three'
 import {type Point,clamp,dist,edgeWidth} from './model'
-import {atDistance,shift,type Junction,type Track} from './network'
+import {atDistance,levelCrossingApproaches,shift,type Junction,type Track} from './network'
 import type {View} from './view'
 import {hull,Motion,lightsAt,phase} from './motion'
 import {sidewalkRuns} from './sidewalks'
@@ -22,6 +22,8 @@ export class Mobility {
   private water=new T.Group()
   private paths=new T.Group()
   private figures=new Figures(this.paths)
+  private bags?:T.InstancedMesh
+  private bagPose=new T.Matrix4()
   private people:Walker[]=[]
   private vessels:Walker[]=[]
   private gates:{j:Junction;arm:T.Mesh;center:ReturnType<typeof atDistance>;width:number}[]=[]
@@ -36,7 +38,7 @@ export class Mobility {
     this.motion=new Motion(this.unit)
     this.root.add(this.street,this.water,this.paths)
     const {tracks,junctions,paths,graded}=v.world
-    for(const line of lines(v.project,tracks,junctions)){
+    for(const line of lines(v.project,tracks,junctions,v.world.access?.parkingMouths)){
       const model=line.taxi?fleet.taxi():fleet.bus()
       model.scale.setScalar(this.unit)
       this.street.add(model)
@@ -70,20 +72,15 @@ export class Mobility {
         this.lights.push({arm,lamps})
       }
       if(j.kind!=='crossing')continue
-      const road=j.links.find(l=>l.route.kind==='road')
-      if(!road)continue
-      const t=tracks.get(road.route)!
-      for(const dir of [-1,1]){
-        const d=road.at-dir*(j.radius+2)
-        if(d<0||d>t.at(-1)!.length)continue
-        const side=road.route.traffic==='left'?-dir:dir
-        const w=edgeWidth(road.route,side)+1.4
-        const p=shift(atDistance(t,d),side*w)
-        const arm=fleet.barrier(w)
-        arm.position.set(p.x,p.y+1.14,p.z)
-        arm.rotation.set(0,side*Math.PI/2-p.angle,1.48,'YXZ')
-        this.gates.push({arm,j,center:atDistance(t,d),width:Math.max(w,edgeWidth(road.route,-side)+1.4)})
-        this.street.add(arm)
+      for(const road of j.links.filter(l=>l.route.kind==='road')){
+        for(const {center,post,side,width} of levelCrossingApproaches(j,road,tracks.get(road.route)!)){
+          const arm=fleet.barrier(width)
+          arm.name='crossing-gate'
+          arm.position.set(post.x,post.y+1.14,post.z)
+          arm.rotation.set(0,side*Math.PI/2-post.angle,1.48,'YXZ')
+          this.gates.push({arm,j,center,width:Math.max(width,edgeWidth(road.route,-side)+1.4)})
+          this.street.add(arm)
+        }
       }
     }
     const populate=(track:Track,bike:boolean,offset=0,width=3)=>{
@@ -223,6 +220,25 @@ export class Mobility {
         w.model.position.set(p.x,p.y+.02,p.z)
         w.model.rotation.y+=wrap(-angle-w.model.rotation.y)*(dt?Math.min(1,dt*12):1)
       }else this.figures.add(p,1.74*this.unit,angle,w.phase,moving,paint[i%paint.length])
+    }
+    let shoppers=0,bags=0
+    for(const visit of this.v.streetFleet?.parking?.visits.values()??[]){
+      const p=visit.passenger
+      if(!p||shoppers>=32)continue
+      this.figures.add(p,1.74*u,p.angle,this.time*7,true,0xe68c42)
+      shoppers++
+      if(visit.stage!=='return')continue
+      if(!this.bags){
+        this.bags=new T.InstancedMesh(new T.BoxGeometry(.32*u,.4*u,.19*u),new T.MeshStandardMaterial({color:0xf6d697}),32)
+        this.bags.frustumCulled=false
+        this.paths.add(this.bags)
+      }
+      this.bags.setMatrixAt(bags++,this.bagPose.makeRotationY(-p.angle).setPosition(
+        p.x-.34*u*Math.sin(p.angle),p.y+.65*u,p.z+.34*u*Math.cos(p.angle)))
+    }
+    if(this.bags){
+      this.bags.count=bags
+      if(bags)this.bags.instanceMatrix.needsUpdate=true
     }
     this.figures.finish()
   }

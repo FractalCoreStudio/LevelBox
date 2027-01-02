@@ -357,6 +357,8 @@ class Panel:
         self.buttons['Exportordner'].set_is_enabled(session.folder is not None)
         visible(self.studio_recover,session.recovery is not None)
         visible(self.studio_repair,session.geometry_recovery_target() is not None)
+        active=session.viewport.station is not None and session.same_level() and not L.is_in_play_in_editor()
+        visible(self.station_history,active)
         if self.studio_url!=session.url:
             self.studio_canvas.clear_children()
             self.studio_browser=None
@@ -422,10 +424,21 @@ class Panel:
             self.studio_repair=attach(row,self.button('Geometrie wiederherstellen',self.studio_session.restore_geometry,
                 height=28,tip='Importiert die generierten Inhalte aus der vorherigen Unreal-Quelldatei erneut.'),(0,0,6,0))
             self.studio_notice=attach(row,self.text('',9,SUB,wrap=True),(4,0,0,0),1,True)
+            self.station_history=self.row(toolbar,(0,4,0,0))
+            for label,op in (('Entwurf zurück','undo'),('Wiederholen','redo')):
+                attach(self.station_history,self.button(label,lambda op=op:self.station_command(op),
+                    height=26,tip='Betrifft den letzten Schritt im Studio-Entwurf.'),(0,0,6,0))
+            attach(self.station_history,self.text('Bahnhof · Lokale Vorschau im Viewport',9,SUB,wrap=True),(4,0,0,0),1,True)
             self.studio_canvas=attach(shell,self.area(BG),fill=1)
         self.studio_status()
 
+    def station_command(self,op):
+        view=self.studio_session.viewport
+        if view.station and self.studio_browser and self.studio_browser.get_url()==self.studio_session.url:
+            view.send(self.studio_browser,op,view.station['id'])
+
     def show_workbench(self):
+        self.studio_session.viewport.release()
         self.view='workbench'
         self.studio_shell=None
         self.studio_browser=None
@@ -878,6 +891,7 @@ class Panel:
                 self.studio_session.tick()
                 if self.view=='studio' and self.studio_shell:
                     self.studio_status()
+                    self.studio_session.viewport.update(self.studio_session,self.studio_browser,time.monotonic())
                 width=self.widget.get_editor_property('PanelWidth')
                 if width>0 and (width<530)!=self.compact:
                     self.compact=width<530

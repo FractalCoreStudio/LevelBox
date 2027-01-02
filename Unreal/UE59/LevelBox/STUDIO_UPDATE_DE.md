@@ -1,4 +1,43 @@
-# Level Box Studio · 0.13.0
+# Level Box Studio · 0.14.0 Preview 2
+
+## Neu in Preview 2
+
+**Region oder Stadt planen**
+
+1. Im Generator **Neue Region planen** öffnen. Landschaft, Relief, Bewaldung und je nach Landschaft Küste oder Fluss abstimmen. Bei einer Flussbreite von null entfällt der Fluss. Die Übernahme ersetzt die offene Karte. Zum Ergänzen eines bestehenden Entwurfs stattdessen **Stadt auf dieser Karte** wählen.
+2. Für einen kombinierten Entwurf **Stadt hinzufügen** aktivieren. Raster, Straßendorf oder gewachsenen Grundriss auswählen. Stadt und Gelände haben eigene Seeds. Mit einem Klick auf die Vorschau die Stadtmitte festlegen oder **Geeigneten Standort suchen** wählen.
+3. Die Vorschau zählt Straßen, geplante Bauplätze und betroffene Bäume. Zu steile oder blockierte Abschnitte entfallen. Beim Ergänzen bleiben bestehende Straßen und Gebäude stehen. Neue Verbindungen zum Bestandsnetz von Hand einrasten lassen.
+4. Übernehmen und die erzeugten Objekte einzeln bearbeiten. **Strg + Z** nimmt die Übernahme zurück. Der Planer läuft im Webeditor und in der Studio-Oberfläche. Er liefert die Karte für den Unreal-Import. Ein eigener nativer PCG-Graph für die beiden Planer steht noch aus.
+
+**Landschaft bearbeiten**
+
+Eine Geländeform mit der Maus oder bei aktivem Geländewerkzeug anklicken. Bei überlappenden Formen hilft die Liste im Werkzeug. Für Gebirge lassen sich einzelne Gipfel auswählen und ihre Höhe, Breite und Flanken verändern. Zum Überzeichnen **Strg** halten oder **Nur zeichnen** einschalten. **Gewässer → Seekontur** legt mit mindestens drei Punkten einen bearbeitbaren See an. Die Höhe aus früheren Seepinselstrichen bleibt Bestandteil des Bodens.
+
+**Kacheln erweitern**
+
+Im Generator mit dem Plus eine neue Variante erzeugen oder über den Reglerknopf Landschaft, Biom und Seed anpassen. Die Vorschau bezieht die vorhandenen Nachbarn ein. Am gemeinsamen Rand übernimmt die neue Kachel die angrenzenden Höhen und passt den Übergang an die Steigung an. Flussverläufe und Straßensplines über die Kachelgrenze bei Bedarf von Hand fortführen.
+
+**Bahnhof und Verkehrswege**
+
+Im Studio oder Webeditor einen Bahnhof auswählen und einen der beiden Endgriffe ziehen. Die Vorschau meldet die resultierende Länge und Hindernisse. Loslassen übernimmt die Länge, **Esc** verwirft den Schritt. Der separate Griff im Unreal-Viewport bewegt den Bahnhof als Ganzes.
+
+Freie Radwege glätten kurze Steigungsspitzen. Auf langen Steilhängen kann die angezeigte Steigung hoch bleiben. Geschützte Flächen haben beim Geländeschnitt Vorrang. Bei fehlender Parkplatzzufahrt die Fläche weiter von der Kreuzung oder von Hindernissen weg verschieben. Alte Parkplätze bleiben an ihrer Position. Straßen- und Bahnbrücken haben seitliche Träger, Widerlager, Stützen und offene Geländer. Durchfahrten im Zielprojekt prüfen.
+
+Der [Verkehrstest in Lindenhafen](VERKEHRSTEST_DE.md) zeigt Zugfahrten mit Sitzplätzen, Bahnübergänge und Einparkvorgänge mit Einkauf am Konbini. Diese Simulation läuft im Studio und im Browser. Der Unreal-Import übernimmt die erzeugte Geometrie und Anschlüsse. Verkehr im verpackten Spiel benötigt eine eigene Laufzeitintegration.
+
+## Aus Preview 1
+
+**Straßen und Wege.** Mit aktivem Fang zeigt ein Kreis ein Ende oder Portal, eine Raute einen Verlauf, Rand oder Knoten und ein Quadrat das Raster. Ein oranges Kreuz erklärt einen abgelehnten Anschluss. Bei mehreren passenden Zielen mit **Tab** wechseln. **Strg + Klick** beginnt eine neue Linie auf einem bestehenden Griff. **Nur zeichnen** schaltet die Auswahl beim Zeichnen aus. **Umschalt** priorisiert die Winkelhilfe. Höhenunterschied und Steigung sind Näherungen vor dem endgültigen Profilbau. Der Rasterfang lässt sich unten unabhängig umschalten.
+
+**Gelände.** Unter **Gewässer → Strand** ein Startprofil wählen und Breite, Flachwasser und Tiefe einstellen. Die Kurve zeigt beim Zeichnen ein Schema. Beim Bearbeiten eines Ankers vergleicht sie Zielprofil und ursprünglichen Boden. Die vertikale Achse ist überhöht. Änderungen gelten am aktiven Anker, bis **Profil auf alle Punkte anwenden** gewählt wird. Straßen, Gebäude, überlagerte Formen und das Dreiecksbudget können die sichtbare Böschung verändern. Der Pinsel zeigt Durchmesser und Wirkungsverlauf.
+
+**Bahnhof im Level.** Das Studio mit der gewünschten Karte öffnen. Bei neu importierten Standard-Bahnhofsflächen wählt ein Klick auf die Fläche den zugehörigen Bahnhof im Studio. Eigene Meshes, ältere zusammengefasste Flächen und die isolierte Testfahrt haben diese Zuordnung nicht. Zum Ausprobieren die Lindenhafen-Projektdatei als regulären Entwurf öffnen.
+
+1. Angebundenen Bahnhof auswählen und **Im UE-Viewport verschieben** einschalten. Das Studio erzeugt einen temporären Griff. Grün zeigt Bahnsteige, Orange die Gleisverläufe, Blau die Zugänge und Hellgrün Geländequerschnitte.
+2. Den Griff am Stammgleis verschieben und kurz ruhen lassen. Passt der Bahnhof dort nicht, springt der Griff zurück. **Entwurf zurück** und **Wiederholen** verwenden dieselbe Historie wie der Webeditor.
+3. **Viewport-Griff ausblenden** beendet die Griffbearbeitung. Für die endgültige Platzierung **An Unreal senden** und das Ziel prüfen. Eine neuere abweichende Entwurfssicherung sperrt die alte Vorschau.
+
+Die lokale Vorschau besteht aus Hilfslinien. Die platzierte Geometrie bleibt bis zur Übernahme bestehen. Bei neuen Platzierungen ohne gebundenen Karten-Actor kann sich der freie Ursprung ändern, wenn weitere Karten im Level hinzukommen. [Prüfstand und Grenzen](PARITAET_DE.md)
 
 Im Kartenmenü **Lindenhafen testen** öffnet die [Testkarte mit Steuerung und Grenzen](VERKEHRSTEST_DE.md). **Zurück zum Projekt** stellt den vorherigen Entwurf wieder her.
 
@@ -56,7 +95,7 @@ Geprüft wurden der Editor im Testfenster, der lokale Studio-Datenaustausch, der
 
 ## Noch offen vor einer Freigabe
 
-- Neue Leveldatei anlegen, schließen, neu öffnen und in einem zweiten Projekt prüfen. Installation, Cook, Packaging, längere Sitzungen und große Karten messen. Die aktuelle Kombination aus Editor-Plugin, Projektinhalten und Node benötigt noch diese Abnahme.
+- Das Speichern und erneute Öffnen wurde in UE 5.9 mit Lindenhafen geprüft. Den gesamten Ablauf über die sichtbare Oberfläche in einem weiteren Projekt prüfen. Installation, Cook, Packaging, längere Sitzungen und große Karten messen.
 - Die Platzierung erzeugt prozedurale Flächen, Instanzen und editierbare Routen. Der native Viewport zeigt keine kontinuierliche bidirektionale Mesh-Vorschau. Native Landscape- und Water-Actors, vollständige PCG-Regeln, frei austauschbare Fassadenmodule sowie die Trennung von Runtime und Editor bleiben Entwicklungsschritte.
 - Die Spielsimulation des Editors wird nicht automatisch zur Unreal-Laufzeitlogik. Importierte Bilder brauchen eigene Unreal-Materialzuordnungen.
 - Für die geplante Unreal-Minimap sollen eine frei wählbare Weltbegrenzung und ein orthografischer Capture auch vorhandene Fremdgeometrie erfassen. Kachelbilder, Ursprung, Nordrichtung und Maßstab werden gemeinsam gespeichert. Ein UMG-Widget kann daraus Spielerposition und Marker berechnen. Abnahme mit einer fremden Map, gedrehten Actors, World Partition und einem Hin- und Rücktest von Kartenpixeln zu Weltkoordinaten.

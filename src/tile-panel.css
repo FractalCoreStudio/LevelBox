@@ -1,0 +1,40 @@
+#popup[data-name='tile']:has(.tile-preview) { width:min(340px,94vw); }
+#popup[data-name='tile'] .tile-choices button {width:auto;flex:1 0 auto;padding:5px 8px;min-height:30px;justify-content:center}
+#popup[data-name='tile'] .tile-choices {min-inline-size:0}
+#popup[data-name='tile'] .seed .ico {width:32px;min-height:29px;flex-shrink:0;justify-content:center;padding:4px}
+#popup[data-name='tile'] .seed input {flex:1}
+#popup[data-name='tile'] .tile-confirm {position:sticky;bottom:-15px;background:#1c1f23;padding-block:6px 12px}
+#popup[data-name='tile'] .tile-confirm svg {color:inherit}
+.tile-preview { position:relative; margin:4px 0 10px; }
+.tile-preview canvas { display:block; width:100%; height:auto; border-radius:6px; background:#121619; }
+.tile-preview figcaption {
+  position:absolute; left:7px; bottom:7px; padding:4px 7px; border-radius:4px;
+  background:#161917df; color:#fff; font-size:11px;
+}
+.tile-choices {
+  border:0; padding:0; margin:0 0 9px; display:flex; flex-wrap:wrap; gap:4px;
+}
+.tile-choices legend { padding:0 0 5px; font-size:12px; }
+.tile-choices button {
+  padding:4px 7px; min-height:26px; background:#2b3033; border:1px solid #525b60;
+  border-radius:4px; color:#e4e9e9; font-size:11px;
+}
+.tile-choices button[aria-pressed='true'] {
+  color:var(--green); border-color:var(--green); background:#b7f66a19;
+}
+.tile-details { margin:8px 0; }
+.tile-details summary {
+  padding:6px 0; display:flex; align-items:center; justify-content:space-between;
+  cursor:pointer; font-size:12px;
+}
+.tile-details[open] summary svg { transform:rotate(180deg); }
+.tile-confirm { display:flex; align-items:center; gap:5px; }
+.plot-map .tile-cell { position:relative; min-width:0; aspect-ratio:1; }
+.plot-map .tile-cell > button:first-child { width:100%; height:100%; }
+.plot-map .tile-cell > .tile-options {
+  position:absolute; z-index:2; bottom:1px; right:1px; width:17px; height:17px;
+  border:1px solid #ffffff37; border-radius:4px; background:#172025e8; color:#edf1f0;
+}
+.plot-map .tile-cell > .tile-options:is(:hover,:focus-visible) {
+  background:#283825; color:var(--green); border-color:var(--green);
+}

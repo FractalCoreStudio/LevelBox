@@ -1,6 +1,7 @@
 import {type Project,type BusLine,type Route,dist,clamp,lerp,edgeWidth} from './model'
 import {type Track,type Node3,type Junction,atDistance,isBridge,shift} from './network'
 import {laneOffset} from './lanes'
+import type {ParkingMouth} from './connections'
 
 type Place={id?:string;side?:number;name:string;dwell:number;bus:boolean;taxi:boolean;explicit:boolean}
 type Vertex={p:Node3; edges:Edge[]; stop?:Place; gate?:Junction}
@@ -63,8 +64,11 @@ function junctionAreas(junctions:Junction[],unit:number){
   return {unsafe,zones,margin}
 }
 
-export function lines(m:Project,tracks:Map<Route,Track>,junctions:Junction[]){
+export function lines(m:Project,tracks:Map<Route,Track>,junctions:Junction[],mouths?:Map<Route,ParkingMouth[]>){
   const unit=1000/m.settings.size,areas=junctionAreas(junctions,unit)
+  // Test lines can stop in either direction. Keep their longest vehicle
+  // clear of the flared apron, without relocating manually placed stops.
+  const acrossDrive=(r:Route,p:Node3)=>mouths?.get(r)?.some(a=>Math.abs(p.length-a.at)<a.half+1+5.6*unit)
   const plans=m.busLines??[]
   const roads=[...tracks].filter(([r,t])=>(r.kind==='road'||r.kind==='tunnel'&&r.interior!=='rail')&&t.length>=2)
   const splits=new Map<Route,Map<number,Vertex>>()
@@ -144,7 +148,14 @@ export function lines(m:Project,tracks:Map<Route,Track>,junctions:Junction[]){
     let best=explicit?o.d/2+12:75,near:Candidate|undefined
     for(const c of choices){
       const {r,p}=c
+      if(!explicit&&acrossDrive(r,p))continue
       let d=dist(o,p)
+      // Prefer a downstream stop so queues don't form in the turning lane.
+      if(o.kind==='konbini'){
+        const side=Math.sign((o.z-p.z)*Math.cos(p.angle)-(o.x-p.x)*Math.sin(p.angle))
+        const along=(o.x-p.x)*Math.cos(p.angle)+(o.z-p.z)*Math.sin(p.angle)
+        if(along*side*(r.traffic==='left'?-1:1)>0)d+=3*unit
+      }
       if(explicit){
         const side=Math.sign((o.z-p.z)*Math.cos(p.angle)-(o.x-p.x)*Math.sin(p.angle))||1
         const width=edgeWidth(r,side)+.7
@@ -216,7 +227,7 @@ export function lines(m:Project,tracks:Map<Route,Track>,junctions:Junction[]){
     const roadsHere=new Set<Route>()
     if(needed>0)for(const v of group)for(const e of v.edges)roadsHere.add(e.r)
     const local=[...roadsHere].flatMap(r=>byRoad.get(r)??[]).filter(({r,p})=>{
-      if(p.ground<=0)return false
+      if(p.ground<=0||acrossDrive(r,p))return false
       const half=Math.max(5.5*unit,4),t=tracks.get(r)!
       for(const sign of [-1,1]){
         const q=atDistance(t,p.length+sign*half)

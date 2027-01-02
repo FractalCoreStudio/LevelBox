@@ -1,5 +1,5 @@
 import { layGrade, approachGrades } from './grading'
-import { pathLip, outward } from './connections'
+import { pathLip, outward, type ParkingMouth } from './connections'
 import { portalY } from './tunnels'
 import {
   type Route,
@@ -15,6 +15,7 @@ import {
 } from './model'
 export type Node3 = Point & { y: number; angle: number; ground: number; length: number; bridge?: boolean }
 export type Track = Node3[]
+export type CrossingSpan = { from: number; to: number }
 export type Junction = Point & {
   y: number
   kind: 'junction' | 'fork' | 'exit' | 'switch' | 'railcross' | 'crossing'
@@ -22,6 +23,7 @@ export type Junction = Point & {
   radius: number
   angle: number
   continuation?: boolean
+  crossingSpans?: Map<Route, CrossingSpan>
 }
 export function roadProfile(m: Project, r: Route): Track {
   const trackRoute = r.kind === 'road' || r.kind === 'rail'
@@ -99,6 +101,94 @@ export function atDistance(track: Track, d: number): Node3 {
 export function shift(p: Node3, u: number): Node3 {
   return { ...p, x: p.x - Math.sin(p.angle) * u, z: p.z + Math.cos(p.angle) * u }
 }
+
+export function deckStrip(a: Node3, b: Node3, left: number, right: number): Point[] {
+  return [shift(a, -left), shift(b, -left), shift(b, right), shift(a, right)]
+}
+
+// Deck samples follow the same offset cross-sections as the rendered surfaces.
+export function clipDeck(subject: Point[], clip: Point[]): Point[] {
+  let polygon = subject
+  for (let i = 0; i < clip.length && polygon.length; i++) {
+    const a = clip[i], b = clip[(i + 1) % clip.length]
+    const signed = (p: Point) => (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x)
+    const source = polygon
+    polygon = []
+    for (let k = 0; k < source.length; k++) {
+      const p = source[k], q = source[(k + 1) % source.length], u = signed(p), v = signed(q)
+      if (u >= 0) polygon.push(p)
+      if ((u < 0 && v > 0) || (u > 0 && v < 0)) {
+        const f = u / (u - v)
+        polygon.push({ x: lerp(p.x, q.x, f), z: lerp(p.z, q.z, f) })
+      }
+    }
+  }
+  return polygon
+}
+
+type CrossingLink = Junction['links'][number]
+
+function crossingSpans(node: Junction, tracks: Map<Route, Track>) {
+  const spans = new Map<Route, CrossingSpan>()
+  const include = (route: Route, a: Node3, b: Node3) => {
+    const range = spans.get(route)
+    spans.set(route, { from: Math.min(range?.from ?? Infinity, a.length), to: Math.max(range?.to ?? -Infinity, b.length) })
+  }
+  const index = (t: Track, at: number) => Math.max(1, t.findIndex(p => p.length >= at - 1e-6))
+  for (const road of node.links.filter(l => l.route.kind === 'road')) {
+    const rt = tracks.get(road.route)!
+    for (const rail of node.links.filter(l => l.route.kind === 'rail')) {
+      const tt = tracks.get(rail.route)!
+      const pending = [[index(rt, road.at), index(tt, rail.at)]]
+      const seen = new Set<number>()
+      // Explore the connected overlap from the route intersection, even when
+      // a curve turns inside the crossing or the roads meet at a shallow angle.
+      while (pending.length) {
+        const [i, k] = pending.pop()!
+        if (i < 1 || i >= rt.length || k < 1 || k >= tt.length) continue
+        const key = i * tt.length + k
+        if (seen.has(key)) continue
+        seen.add(key)
+        const roadway = deckStrip(rt[i - 1], rt[i], edgeWidth(road.route, -1) + .7, edgeWidth(road.route, 1) + .7)
+        const ballast = deckStrip(tt[k - 1], tt[k], rail.route.w / 2, rail.route.w / 2)
+        if (clipDeck(roadway, ballast).length < 3) continue
+        include(road.route, rt[i - 1], rt[i])
+        include(rail.route, tt[k - 1], tt[k])
+        for (const dx of [-1, 0, 1]) for (const dz of [-1, 0, 1]) pending.push([i + dx, k + dz])
+      }
+    }
+  }
+  return spans
+}
+
+export function crossingSpan(node: Junction, link: CrossingLink): CrossingSpan {
+  return node.crossingSpans?.get(link.route) ?? { from: link.at - node.radius, to: link.at + node.radius }
+}
+
+export function levelCrossingApproaches(node: Junction, road: CrossingLink, track: Track) {
+  const { from, to } = crossingSpan(node, road)
+  return [-1, 1].flatMap(dir => {
+    const at = dir > 0 ? from - 2 : to + 2
+    if (at < 0 || at > track.at(-1)!.length) return []
+    const center = atDistance(track, at)
+    const side = road.route.traffic === 'left' ? -dir : dir
+    const width = edgeWidth(road.route, side) + 1.4
+    return [{ center, side, width, post: shift(center, side * width) }]
+  })
+}
+
+export function crossingBands(route: Route, nodes: Junction[]): CrossingSpan[] {
+  return nodes.flatMap(node => node.kind === 'crossing' ?
+    node.links.filter(link => link.route === route).map(link => crossingSpan(node, link)) : [])
+}
+
+export function crossingCurb(bounds: CrossingSpan[], at: number) {
+  return bounds.reduce((h, { from, to }) => Math.min(h, clamp(Math.max(from - at, at - to) / 3)), 1)
+}
+
+export function sidewalkLift(route: Route, crossings: CrossingSpan[], at: number, curbHeight = .18) {
+  return lerp(route.kind === 'road' ? .008 : .012, curbHeight, crossingCurb(crossings, at))
+}
 export const isBridge = (r: Route, p: Node3) =>
   r.kind === 'pier' || r.base === 'bridge' || (!!p.bridge && (!r.base || r.base === 'auto'))
 
@@ -112,7 +202,7 @@ export function crossingApproach(m: Project, r: Route, t: Track, d: number) {
   })
 }
 
-export type ClearSpan = { at: number; radius: number }
+export type ClearSpan = { at: number; radius: number; clearance?: number }
 // A grade-separated crossing reserves a span for the lower route instead of adding a node.
 export function analyzeNetwork(tracks: Map<Route, Track>, scale: number) {
   type Span = { route: Route; a: Node3; b: Node3 }
@@ -181,8 +271,13 @@ export function analyzeNetwork(tracks: Map<Route, Track>, scale: number) {
             // terrain filter classified the final few metres as a span.
             const landing=links.find(l=>l.route.approach&&tracks.get(l.route)!.at(-1)!.length-l.at<.02)
             const raised = Math.abs(lift(route, links[0].at) - lift(other.route, links[1].at)) > 1.8
+            const bankJoin = !raised && links.every(({route, at}) => {
+              const profile = tracks.get(route)!
+              const end = at < .01 ? profile[0] : profile.at(-1)!
+              return Math.abs(at - end.length) < .01 && end.ground > .18
+            })
             if (
-              !landing && Math.abs(ha - hb) * scale > 1.8 &&
+              !landing && !bankJoin && Math.abs(ha - hb) * scale > 1.8 &&
               (raised || isBridge(route, atDistance(t, links[0].at)) ||
                 isBridge(other.route, atDistance(tracks.get(other.route)!, links[1].at)))
             ) {
@@ -192,11 +287,15 @@ export function analyzeNetwork(tracks: Map<Route, Track>, scale: number) {
               const sin = Math.abs(det) / (dist(a, b) * dist(other.a, other.b))
               const cos = Math.sqrt(Math.max(0, 1 - sin * sin))
               const margin = Math.max(edgeWidth(lower, -1), edgeWidth(lower, 1)) + 2.5
-              const radius = (margin + 0.33 * upper.route.w * cos) / Math.max(sin, .1)
+              const half = Math.max(edgeWidth(upper.route, -1), edgeWidth(upper.route, 1))
+              const radius = (margin + half * cos) / Math.max(sin, .1)
+              const clearance = Math.abs(ha - hb)
               const reserved = clearances.get(upper.route) ?? []
               const prev = reserved.find((s) => Math.abs(s.at - upper.at) < 0.01)
-              if (prev) prev.radius = Math.max(prev.radius, radius)
-              else reserved.push({ at: upper.at, radius })
+              if (prev) {
+                prev.radius = Math.max(prev.radius, radius)
+                prev.clearance = Math.min(prev.clearance!, clearance)
+              } else reserved.push({ at: upper.at, radius, clearance })
               clearances.set(upper.route, reserved)
               continue
             }
@@ -250,18 +349,6 @@ export function analyzeNetwork(tracks: Map<Route, Track>, scale: number) {
       const outer = node.radius - 3.5
       node.radius = Math.max(node.radius, Math.min(node.radius * 2.35, outer / Math.tan(half) + 3.5))
     }
-    if(rail&&rail<node.links.length){
-      // At skew crossings the overlap extends beyond both centreline widths.
-      // Level the full overlap, including sidewalks and the outermost track.
-      const limit=node.radius*3
-      for(const a of node.links)for(const b of node.links){
-        if(a.route.kind===b.route.kind)continue
-        const theta=atDistance(tracks.get(a.route)!,a.at).angle-atDistance(tracks.get(b.route)!,b.at).angle
-        const half=(r:Route)=>Math.max(edgeWidth(r,-1),edgeWidth(r,1))+.7
-        const run=(half(b.route)+Math.abs(Math.cos(theta))*half(a.route))/Math.max(.15,Math.abs(Math.sin(theta)))
-        node.radius=Math.max(node.radius,Math.min(run+2,limit))
-      }
-    }
     node.kind =
       rail && rail < node.links.length
         ? 'crossing'
@@ -274,6 +361,13 @@ export function analyzeNetwork(tracks: Map<Route, Track>, scale: number) {
             : node.links.some((l) => l.route.branch)
               ? 'exit'
               : 'fork'
+    if (node.kind === 'crossing') {
+      node.crossingSpans = crossingSpans(node, tracks)
+      for (const link of node.links) {
+        const { from, to } = crossingSpan(node, link)
+        node.radius = Math.max(node.radius, link.at - from, to - link.at)
+      }
+    }
   }
   approachGrades(tracks, nodes)
   // Pin both ends of a connector after the shared junction heights are known.
@@ -320,20 +414,27 @@ export function analyzeNetwork(tracks: Map<Route, Track>, scale: number) {
       }
     }
   }
+  // An automatic ramp must keep its crossing open even when the approach
+  // is low enough to be classified as embankment away from the crossing.
+  for (const [r, spans] of clearances) if (!r.base || r.base === 'auto')
+    for (const p of tracks.get(r)!)
+      if (spans.some(s => Math.abs(s.at - p.length) <= s.radius + 3.8 / scale)) p.bridge = true
   // Split precisely at the sidewalk seams, keeping splines and chainages intact.
   for (const node of nodes)
     for (const { route, at } of node.links) {
       const t = tracks.get(route)!
-      for (const d of [at - node.radius, at + node.radius]) {
+      const crossing = node.kind === 'crossing' ? crossingSpan(node, { route, at }) : undefined
+      for (const d of crossing ? [crossing.from - 3, crossing.from, crossing.to, crossing.to + 3] : [at - node.radius, at + node.radius]) {
         if (d <= 0 || d >= t.at(-1)!.length) continue
         const i = t.findIndex((p) => p.length >= d)
         if (i > 0 && Math.min(t[i].length - d, d - t[i - 1].length) > 0.001)
           t.splice(i, 0, atDistance(t, d))
       }
+      if (crossing) for (const p of t) if (p.length >= crossing.from && p.length <= crossing.to) p.y = node.y
     }
   return { junctions: nodes, clearances }
 }
-export function parkingBays(r: Route, t: Track, joints: Junction[]) {
+export function parkingBays(r: Route, t: Track, joints: Junction[], mouths: ParkingMouth[] = []) {
   const bays: (Node3 & { divider: Node3 })[] = []
   const angle = ((r.parkAngle ?? 45) * Math.PI) / 180
   const spacing = 3.1 / Math.sin(angle)
@@ -341,6 +442,8 @@ export function parkingBays(r: Route, t: Track, joints: Junction[]) {
     if (!hasParking(r, side)) continue
     for (let d = 5; d < t.at(-1)!.length - 5; d += spacing) {
       if (joints.some((j) => j.links.some((l) => l.route === r && Math.abs(l.at - d) < j.radius + 5)))
+        continue
+      if (mouths.some(mouth => mouth.side === side && Math.abs(mouth.at - d) < mouth.half + spacing / 2 + 2.8 * Math.abs(Math.cos(angle))))
         continue
       const base = atDistance(t, d)
       if (isBridge(r, base)) continue

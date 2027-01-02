@@ -2,7 +2,9 @@ import * as T from 'three'
 import {hull,type Pose,type Motion} from './motion'
 import { Driver } from './flow'
 import { taxi as streetCar } from './fleet'
-import type { Route } from './model'
+import type { Route, Item, Project } from './model'
+import type { Lip } from './connections'
+import { ParkingTraffic } from './parking-traffic'
 import type { Junction, Track } from './network'
 
 type Car = { position?:Pose; speed?:number; driver: Driver; scale: number; matrix: T.Matrix4; group: number }
@@ -11,6 +13,7 @@ const paint = [0xd24d38, 0xfefefa, 0x697586, 0x41b8e3]
 // Keep independent drivers and their colours, but submit one instanced
 // mesh per colour. Cull per vehicle before uploading the visible prefix.
 export class StreetFleet {
+  parking?: ParkingTraffic
   readonly root = new T.Group()
   private cars: Car[] = []
   private groups: T.InstancedMesh[] = []
@@ -22,6 +25,7 @@ export class StreetFleet {
   private dirty = true
 
   reset() {
+    this.parking=undefined
     for (const mesh of this.groups) {
       mesh.dispose()
       mesh.geometry.dispose()
@@ -31,7 +35,7 @@ export class StreetFleet {
     this.groups.length = this.cars.length = 0
     this.dirty = true
   }
-  setup(tracks: Map<Route, Track>, junctions: Junction[], unit: number) {
+  setup(tracks: Map<Route, Track>, junctions: Junction[], unit: number, ground?:Project, frontages?:Map<Item,Lip>) {
     this.reset()
     const counts = paint.map(() => 0)
     for (const [r, t] of tracks) {
@@ -47,6 +51,10 @@ export class StreetFleet {
         this.cars.push({driver, scale, group, matrix: new T.Matrix4()})
       }
     }
+    if(ground&&frontages?.size){
+      this.parking=new ParkingTraffic(ground,frontages,unit)
+      this.parking.seed(this.cars)
+    }
     for (const [i,n] of counts.entries()) {
       if (!n) continue
       const car = streetCar(paint[i])
@@ -60,6 +68,7 @@ export class StreetFleet {
     }
   }
   reserve(motion:Motion){
+    this.parking?.reserve(motion)
     for(const car of this.cars){
       const {scale,driver}=car
       if(!car.position){
@@ -76,6 +85,7 @@ export class StreetFleet {
     }
   }
   tick(dt: number, blocked: Junction[], services?: {model: T.Object3D}[],motion?:Motion) {
+    if(motion)this.parking?.update(dt/motion.unit)
     for (const car of this.cars) {
       const {driver,matrix,scale}=car
       if(motion){
@@ -83,7 +93,13 @@ export class StreetFleet {
         if(!start){matrix.makeScale(0,0,0);continue}
         const limit=(driver.route.limit??50)/3.6
         const elapsed=dt/motion.unit
+        if(this.parking?.tick(car,motion,elapsed)){
+          const p=car.position!
+          matrix.makeRotationY(-p.angle).scale(this.uniform.setScalar(scale)).setPosition(p.x,p.y+.04,p.z)
+          continue
+        }
         let speed=Math.min(limit,(car.speed??0)+elapsed*2.9)
+        if(this.parking)speed=this.parking.approachSpeed(driver,speed)
         const sample=(d:number)=>{
           const copy=Object.assign(Object.create(Driver.prototype) as Driver,driver)
           if(driver.turn)copy.turn={...driver.turn}

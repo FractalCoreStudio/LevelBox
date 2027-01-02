@@ -1,4 +1,4 @@
-# Level Box Studio · UE 5.9 · 0.13.0
+# Level Box Studio · UE 5.9 · 0.14.0 Preview 2
 
 [Bedienung, Änderungen und Prüfstand](LevelBox/STUDIO_UPDATE_DE.md) · [Installation](LevelBox/README_DE.md) · [Unreal-Implementierungsplan](LevelBox/UNREAL_IMPLEMENTIERUNGSPLAN_DE.md)
 
@@ -11,6 +11,8 @@ Diese Windows-Vorabversion enthält das Editor-Plugin, Projektinhalte und den Ge
 5. Im Kartenmenü **Lindenhafen testen** wählen. Die [Testfahrt](LevelBox/VERKEHRSTEST_DE.md) nutzt eine getrennte Sitzung im Studio. Das platzierte Level enthält keine laufende Verkehrssimulation.
 6. Als Beispiel enthält das Paket /Game/LevelBox/Maps/L_LB_Harbour. Weitere Entwürfe liegen unter LevelBox/Examples.
 
-**Hinweis zu Strg+Z nach einer Aktualisierung** · Falls Flächen fehlen, im Studio **Geometrie wiederherstellen** oder die zurückgeholte Karte mit **Werkzeuge → Level Box | Import / Reimport** erneut aufbauen. Erst danach das Level speichern.
+**Bahnhof bearbeiten** · Im Studio einen angebundenen Bahnhof auswählen und **Im UE-Viewport verschieben** aktivieren. Den temporären Griff entlang des Gleises verschieben und die farbigen Konturen prüfen. **Entwurf zurück** und **Wiederholen** betreffen den Studio-Entwurf. Die Platzierung behält den letzten übernommenen Stand.
+
+**Strg+Z nach einer Aktualisierung** · Nach Undo und Redo die Geometrie vor dem Speichern kontrollieren. Bei fehlenden Flächen im Studio **Geometrie wiederherstellen** oder die zurückgeholte Karte mit **Werkzeuge → Level Box | Import / Reimport** erneut aufbauen. [Prüfstand und Grenzen](LevelBox/PARITAET_DE.md)
 
 Die Abnahme für Fab, Installation in Fremdprojekten, Cook und Packaging steht aus.

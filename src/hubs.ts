@@ -1,8 +1,9 @@
 import {type Item,type Point,type Project,type Route,clamp,dist,edgeWidth,height,nearest,onMap} from './model'
 import {atDistance,isBridge,roadProfile,shift,type Junction,type Track} from './network'
-import {conflicts,footprint,fraction,initKnots,isBuilding,uid} from './planning'
+import {clear,conflicts,footprint,fraction,initKnots,isBuilding,uid} from './planning'
 import {platform,platformBerth,railSide} from './railway'
 import {railWidths} from './lanes'
+import {sizeLimits} from './transform'
 
 export const stationOwner=(m:Project,o:Item)=>m.routes.find(r=>r.kind==='rail' && !r.yard && r.id && r.id===o.attached)
 export const connections=(m:Project,o:Item)=>m.routes.filter(r=>r.kind==='rail' && !r.yard && r.id && r.id!==o.attached && nearest(o,r).d<115)
@@ -116,6 +117,75 @@ function fit(m:Project,r:Route,t:Track,p:Point,w:number,d:number,side:number, no
 export function stationFit(m:Project,r:Route,t:Track,p:Point,w:number,d:number,side:number,nodes:Junction[]=[]) {
   return fit(m,r,t,p,w,d,side,nodes)
 }
+
+export type PlatformEnd = -1 | 1
+type PlatformLimit = 'size' | 'track' | 'blocked'
+export type PlatformResizePreview = {site: Item; limit?: PlatformLimit}
+
+export function platformEnd(o: Item, end: PlatformEnd): Point {
+  return {x:o.x+Math.cos(o.angle)*o.w/2*end, z:o.z+Math.sin(o.angle)*o.w/2*end}
+}
+
+export function beginPlatformResize(m: Project, station: Item, end: PlatformEnd, nodes: Junction[] = []) {
+  const original = {...station}
+  const rail = stationOwner(m, original)
+  const track = rail && roadProfile(m, rail)
+  const length = track?.at(-1)?.length ?? 0
+  const side = rail ? railSide(rail, original) : 1
+  const direction = side > 0 ? -end : end
+  const center = rail ? fraction(rail, original) * length : 0
+  const fixed = center - direction * original.w / 2
+  const anchor = platformEnd(original, end === 1 ? -1 : 1)
+  const ownYard = (r: Route) => !!original.id && r.yard === original.id
+  const crossings = nodes.filter(j => !j.links.some(l => ownYard(l.route)) ||
+    j.links.some(l => l.route !== rail && !ownYard(l.route)))
+  const {min, max} = sizeLimits('station')
+  const minimum = Math.min(original.w, min[0])
+  const maximum = Math.max(original.w, max[0])
+  const capacity = rail ? Math.max(original.w, direction > 0 ? length - 2 - fixed : fixed - 2) : Infinity
+  const mapWithoutYard = original.extra ? {...m, routes:m.routes.filter(r => !ownYard(r))} : m
+
+  function candidate(width: number): Item | undefined {
+    const midpoint = fixed + direction * width / 2
+    let site: Item
+    if (rail && track) {
+      if (track.length < 2 || midpoint-width/2 < 2-1e-6 || midpoint+width/2 > length-2+1e-6 ||
+          !stationSpan(rail, track, midpoint, width, crossings)) return
+      site = {...original, ...platform(m, rail, track, atDistance(track, midpoint), width, original.d, side), w:width}
+      // Small variations are possible on the initially fitted approaches.
+      if (dist(anchor, platformEnd(site, end === 1 ? -1 : 1)) > .35) return
+    } else {
+      site = {...original, w:width, x:anchor.x+Math.cos(original.angle)*width/2*end,
+        z:anchor.z+Math.sin(original.angle)*width/2*end}
+    }
+    if (!stationGround(m, site) || !clear(mapWithoutYard, site) ||
+        m.objects.some(o => o !== station && isBuilding(o) && overlaps(site, o, .4)) || stationLinesIssue(m, site)) return
+    if (original.extra && rail && track) {
+      const trial = {...mapWithoutYard, objects:m.objects.map(o => o === station ? site : o)}
+      if (trial.routes.length + original.extra > 1000) return
+      for (let i=0; i<original.extra; i++) if (!siding(trial, site, rail, track, i)) return
+    }
+    return site
+  }
+
+  return (delta: number): PlatformResizePreview => {
+    const requested = original.w + delta
+    const width = clamp(requested, minimum, Math.min(maximum, capacity))
+    const limit = requested < minimum || requested > maximum && maximum <= capacity ? 'size' : requested > capacity ? 'track' : undefined
+    if (!Number.isFinite(delta) || Math.abs(width - original.w) < .005) return {site:original, limit}
+    const site = candidate(width)
+    if (site) return {site, limit}
+
+    let valid = original.w, blocked = width, best = original
+    while (Math.abs(blocked - valid) > .02) {
+      const next = (valid + blocked) / 2
+      const fit = candidate(next)
+      if (fit) {valid = next; best = fit} else blocked = next
+    }
+    return {site:best, limit:'blocked'}
+  }
+}
+
 // Auxiliary rails are ordinary network edges. The station owns their stable IDs,
 // so rebuilding the fan never duplicates a route in the project or export.
 function siding(m:Project,o:Item,r:Route,t:Track,index:number):Route|undefined {
@@ -140,6 +210,20 @@ function siding(m:Project,o:Item,r:Route,t:Track,index:number):Route|undefined {
     endHeight:(r.startHeight??0)*(1-right/len)+(r.endHeight??0)*right/len}
   if(m.objects.some(b=>isBuilding(b)&&conflicts(b,route,m)))return
   return route
+}
+
+function stationLinesIssue(m: Project, station: Item) {
+  if (!station.lines?.length) return ''
+  const allowed = connections(m, station)
+  if (station.lines.some(id => !allowed.some(r => r.id === id)))
+    return 'Anschluss zu weit entfernt. Löse zuerst die Streckenverbindung.'
+  for (const line of allowed.filter(r => station.lines!.includes(r.id!))) {
+    const profile = roadProfile(m, line)
+    const {width,center} = platformBerth(line, profile.at(-1)!.length, station)
+    if (width < 8 || !stationSpan(line, profile, center, width, []))
+      return 'Die angeschlossene Strecke braucht am Bahnsteig einen freien Abschnitt an Land.'
+  }
+  return ''
 }
 
 export function endpointStations(m: Project, r: Route, t: Track, first: boolean, nodes: Junction[]) {
@@ -204,14 +288,8 @@ export function syncHubs(m:Project,prev?:Project) {
     o.opposite=(r.tracks??1)>1&&stationGround(m,opposite)&&
       !m.routes.some(q=>q!==r&&!q.yard&&conflicts(opposite,q,m))&&
       !m.objects.some(q=>q!==o&&isBuilding(q)&&overlaps(q,opposite))
-    const allowed=connections(m,o)
-    if(o.lines?.some(id=>!allowed.some(a=>a.id===id)))return 'Anschluss zu weit entfernt. Löse zuerst die Streckenverbindung.'
-    for(const line of allowed.filter(a=>o.lines?.includes(a.id!))){
-      const profile=roadProfile(m,line)
-      const {width,center}=platformBerth(line,profile.at(-1)!.length,o)
-      if(width<8||!stationSpan(line,profile,center,width,[]))
-        return 'Die angeschlossene Strecke braucht am Bahnsteig einen freien Abschnitt an Land.'
-    }
+    const issue=stationLinesIssue(m,o)
+    if(issue)return issue
     for(let i=0;i<(o.extra??0);i++){
       const branch=siding(m,o,r,t,i)
       if(!branch || m.routes.length>=1000)return 'Kein freier Platz für das Zusatzgleis. Mehr Anlauf an beiden Enden oder seitlichen Abstand lassen.'
@@ -284,7 +362,8 @@ export function amenity(m:Project,o:Item,type:Amenity) {
   for(const r of targets){
     const t=tracks.get(r)??roadProfile(m,r),len=t.at(-1)!.length
     const side=railSide(r,o),origin=fraction(r,o)*len
-    const w=halt?14:clamp(o.w*.8,18,38),d=halt?5:15
+    const unit=1000/m.settings.size
+    const w=halt?14:clamp(o.w*.8,24*unit,38*unit),d=halt?5:18*unit
     for(const delta of [0,1,-1,2,-2,3,-3,4,-4]){
       const at=origin+delta*(type==='walk'?8:w*.68)
       if(at<0||at>len)continue
@@ -323,7 +402,7 @@ export function amenity(m:Project,o:Item,type:Amenity) {
         taxi:type==='taxi'||undefined,offset:halt?p.y-height(m,x,z)-.82:undefined,
         label:halt?(type==='taxi'?'Taxistand':'Bushalt')+' · '+(o.label??'Bahnhof'):undefined,
         x,z,w,d,h:type==='bus'?5:1,attached:r.id,style:.5,parent:o.id}
-      const lip=frontageLip(lot,tracks,nodes)
+      const lip=frontageLip(lot,tracks,nodes,unit)
       if(!lip||!freeLot(m,lot))continue
       if(halt)lot.offset=lip.y-1-height(m,x,z)
       m.objects.push(lot)

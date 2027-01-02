@@ -1,6 +1,6 @@
 import { boundsOf,onMap } from './model'
 import { portalY } from './tunnels'
-import { roadProfile, atDistance } from './network'
+import { roadProfile, atDistance, type Junction } from './network'
 import {
   type Item,
   type Route,
@@ -241,7 +241,7 @@ function sample(r: Route, t: number) {
   throw Error('Strecke ist zu kurz')
 }
 // Preserve connections at both ends even if a parent street is moved or reshaped.
-export function attach(m: Project, r: Route, old?: Route, reach = 10) {
+export function attach(m: Project, r: Route, old?: Route, reach = 10, previous?: Junction[]) {
   if (!routeType(r)) return
   const setEnd = (route: Route, index: number, p: Point) => {
     const point = { x: p.x, z: p.z }
@@ -251,7 +251,9 @@ export function attach(m: Project, r: Route, old?: Route, reach = 10) {
       resample(route)
     }
   }
-  for (const i of [0, -1]) {
+  // Interactive tools already chose an exact point. A second proximity
+  // pass here could move a deliberately free, blocked or hidden target.
+  if (reach > 0) for (const i of [0, -1]) {
     const p = r.points.at(i)!
     let best = reach,
       target: Point | undefined
@@ -270,7 +272,12 @@ export function attach(m: Project, r: Route, old?: Route, reach = 10) {
     if (r === other || r.kind !== other.kind) continue
     for (const i of [0, -1]) {
       const p = other.points.at(i)!
-      if (nearest(p, old).d < 0.02 && nearest(p,r).d>.02) setEnd(other, i, sample(r, fraction(old, p)))
+      if (nearest(p, old).d >= .02 || nearest(p,r).d<=.02) continue
+      // An overpass and a road below it can share X/Z. Only move neighbours
+      // if the old, grade-aware network actually contained this connection.
+      if(previous&&!previous.some(node=>dist(node,p)<.7&&
+        node.links.some(l=>l.route===r)&&node.links.some(l=>l.route===other)))continue
+      setEnd(other, i, sample(r, fraction(old, p)))
     }
   }
 }

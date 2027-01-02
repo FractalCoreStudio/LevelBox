@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict'
+import {generate,initial,height, type Project} from '../src/model'
+import {cityDefaults,previewCity} from '../src/city-plan'
+import {readProject} from '../src/files'
+import {build} from '../src/geometry'
+import {unrealScene} from '../src/unreal'
+const flat=generate({...initial,land:'flat',town:false,density:10})
+const before=structuredClone(flat)
+const c=cityDefaults(flat)
+const p=previewCity(flat,c)
+assert.deepEqual(flat,before)
+assert.deepEqual(p.map.heights,before.heights)
+assert.deepEqual(p,previewCity(flat,c))
+assert(p.roads.length>2&&p.buildings.length>10)
+assert(p.buildings.every(o=>p.roads.some(r=>r.id===o.source)))
+assert.notDeepEqual(p.roads,previewCity(flat,{...c,seed:42}).roads)
+const only=previewCity(flat,{...c,fill:0})
+assert.deepEqual(only.roads,p.roads)
+assert.equal(only.buildings.length,0)
+const spine=previewCity(flat,{...c,layout:'spine',style:'japan',country:'jp',lots:false})
+assert(spine.roads.length<p.roads.length&&spine.roads.every(r=>r.traffic==='left'))
+assert(spine.buildings.every(o=>o.kind!=='parking'&&o.architecture==='japan'))
+const saved=readProject(JSON.stringify(spine.map))
+const ue=unrealScene(saved,build(saved))
+assert.equal(ue.Routes.length,spine.roads.length)
+const second=previewCity(saved,{...c,layout:'grid',center:{x:310,z:-260},rings:1})
+assert(second.roads.length)
+assert.deepEqual(second.map.routes.slice(0,saved.routes.length),saved.routes)
+for(const o of saved.objects.filter(o=>o.kind!=='tree'))assert.deepEqual(second.map.objects.find(q=>q.id===o.id),o)
+readProject(JSON.stringify(second.map))
+const underwater:Project={...flat,heights:flat.heights.map(()=>-4)}
+assert.deepEqual(previewCity(underwater,c).map,underwater)
+const high=generate({...initial,land:'flat',town:false,density:0,datum:70})
+assert(previewCity(high,c).buildings.length>10)
+const dry=generate({...initial,riverWidth:0,rolling:45,rangeWidth:80,density:0,town:false})
+assert(!dry.routes.some(r=>r.kind==='river'))
+const wet=generate({...dry.settings,riverWidth:42,riverWinding:0})
+assert.equal(wet.routes[0].w,42)
+assert(wet.routes[0].points.every(p=>Math.abs(p.x-20)<.001))
+assert.deepEqual(wet.ground,dry.heights)
+readProject(JSON.stringify(wet))
+for(const land of ['coast','valley','mountains'] as const){
+  const base=generate({...initial,land,town:false})
+  const plan=previewCity(base,c)
+  assert(plan.roads.length>1,land)
+  assert(plan.roads.every(r=>r.points.every(v=>height(base,v.x,v.z)>0)))
+  assert.deepEqual(plan.map.heights,base.heights)
+  readProject(JSON.stringify(plan.map))
+}
+console.log('City plans, siting, protected edits, independent seeds, save and Unreal geometry OK')

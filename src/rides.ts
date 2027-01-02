@@ -6,6 +6,7 @@ import {atDistance,shift,type Track} from './network'
 import {railLane,railJoins,railCount} from './railway'
 import {pathProfile} from './paths'
 import type {View} from './view'
+import {driverHUD,walkingHUD} from './ride-hud'
 
 export const travelNames={walk:'Gehen',fly:'Freiflug',car:'Auto',bus:'Bus',taxi:'Taxi',bike:'Fahrrad',train:'Zug',ship:'Schiff'}
 export type Vehicle=keyof typeof travelNames
@@ -78,7 +79,8 @@ export class Drive {
       next?.mount(v)
       const help=document.querySelector<HTMLElement>('#walk-help')
       const switches=landModes.map((m,i)=>'<button data-a="change-'+m+'" aria-pressed="'+(mode===m)+'">'+(i+1)+' '+travelNames[m]+'</button>').join('')
-      if(help)help.innerHTML=switches+'<span>'+(next?'W/S Fahrt · A/D Lenken · Leertaste Bremse · Shift schneller · R Blick zurücksetzen':'WASD · Shift sprinten')+' · Ziehen für Blick</span>'+(next?'<b id="ride-speed">0 km/h</b>':'')+'<button data-a="exitwalk">Zurück · Esc</button>'
+      if(help)help.innerHTML=next?switches+'<span>W/S Fahrt · A/D Lenken · Leertaste Bremse · Shift schneller · R Blick zurücksetzen · Ziehen für Blick</span><b id="ride-speed">0 km/h</b><button data-a="exitwalk">Zurück · Esc</button>':walkingHUD()
+      if(!next)help?.querySelector('[data-a="change-walk"]')?.setAttribute('aria-pressed','true')
       return ''
     }
     if(mode==='ship'){
@@ -140,7 +142,7 @@ export class Drive {
     v.walk(p,floor)
     if(this.line){v.aim=this.angle;this.tick(v,0)}
     const help=document.querySelector<HTMLElement>('#walk-help')
-    if(help)help.innerHTML='<span>'+travelNames[mode]+' · '+(mode==='fly'?'WASD horizontal · Q/E Höhe':mode==='train'?'W/S Fahrt · Gleisführung':'W/S Fahrt · A/D Spur')+' · Ziehen für Blick</span> <b id="ride-speed"></b> <button data-a="exitwalk">Zurück · Esc</button>'
+    if(help)help.innerHTML=mode==='train'?driverHUD():'<span>'+travelNames[mode]+' · '+(mode==='fly'?'WASD horizontal · Q/E Höhe':'W/S Fahrt · A/D Spur')+' · Ziehen für Blick</span> <b id="ride-speed"></b> <button data-a="exitwalk">Zurück · Esc</button>'
     return ''
   }
   tick(v:View,dt:number){
@@ -177,6 +179,7 @@ export class Drive {
     const speed=this.mode==='fly'||this.mode==='train'?28:13
     const target=forward*speed*(held('shift')?1.8:1)
     this.speed+=clamp(target-this.speed,-dt*speed*1.25,dt*speed*.8)
+    if(this.mode==='train'&&held(' '))this.speed=0
     const b=document.getElementById('ride-speed')
     if(b)b.textContent=Math.round(Math.abs(this.speed)*3.6)+' km/h'
     if(this.line){
@@ -197,6 +200,7 @@ export class Drive {
       const yaw=-Math.PI/2-q.angle+(this.dir<0?Math.PI:0)
       v.aim+=Math.atan2(Math.sin(yaw-this.angle),Math.cos(yaw-this.angle))
       this.angle=yaw
+      if(this.mode==='train'&&held('r')){v.aim=yaw;v.pitch=-.1}
       p.set(q.x,q.y+unit*(this.mode==='bus'?2.35:this.mode==='train'?3.15:1.34),q.z)
     }else{
       const side=turn*speed*(held('shift')?1.8:1)

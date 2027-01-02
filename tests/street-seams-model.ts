@@ -5,6 +5,7 @@ import {readProject} from '../src/files'
 import {build} from '../src/geometry'
 import {corners,streetRims,streetSeams} from '../src/edges'
 import {dist,generate,initial,type Point,type Route} from '../src/model'
+import {sidewalkRuns} from '../src/sidewalks'
 
 // Use the shipped geometry. The three road ends that protrude into a bend
 // are intentional features of the fixture and must not be edited away.
@@ -27,9 +28,11 @@ for(const bend of bends){
 }
 const paths=corners(world.tracks,seams)
 assert.equal(paths.filter(c=>c.kind==='foot').length,12)
-assert.equal(paths.filter(c=>c.kind==='bike').length,8)
+assert.equal(paths.filter(c=>c.kind==='bike').length,7)
+assert.equal(paths.filter(c=>c.kind==='verge').length,2)
 for(const c of paths){
-  if(c.kind==='bike')assert(paths.some(p=>p.kind==='foot'&&p.inner===c.outer),'shared edge')
+  if((c.kind==='bike'&&!c.crossing)||c.kind==='verge')
+    assert(paths.some(p=>p.kind==='foot'&&p.inner===c.outer),'shared edge')
   for(let i=1;i<c.points.length;i++){
     const a=c.inner[i-1],b=c.inner[i],p=c.outer[i-1],q=c.outer[i]
     // At a taper one triangle can have zero area, but neither may be inverted.
@@ -37,6 +40,46 @@ for(const c of paths){
     assert(dist(a,b)>0&&dist(p,q)>0)
   }
 }
+
+const crossing=bends.find(j=>j.x===-235&&j.z===32)!
+const crossingCorners=corners(world.tracks,[crossing])
+const cycle=crossingCorners.find(c=>c.crossing)!
+assert.deepEqual(crossingCorners.filter(c=>c.kind==='bike'),[cycle])
+for(let i=0;i<cycle.points.length;i++)
+  assert(Math.abs(dist(cycle.inner[i],cycle.outer[i])-3)<1e-6,'full crossing width')
+const verges=crossingCorners.filter(c=>c.kind==='verge')
+for(const end of [0,-1])
+  assert(verges.some(v=>[0,-1].some(k=>
+    dist(v.inner.at(k)!,cycle.inner.at(end)!)<1e-6&&dist(v.outer.at(k)!,cycle.outer.at(end)!)<1e-6||
+    dist(v.inner.at(k)!,cycle.outer.at(end)!)<1e-6&&dist(v.outer.at(k)!,cycle.inner.at(end)!)<1e-6
+  )),'crossing meets both edges of the approach lane')
+assert(sidewalkRuns(world.tracks,world.junctions).some(run=>run.bike&&
+  cycle.points.every(p=>run.track.some(q=>dist(p,q)<1e-6))
+),'cycling route follows the crossing')
+const sameSide=corners(world.tracks,[bends.find(j=>j.x===-235&&j.z===119)!]).filter(c=>c.kind==='bike')
+assert.equal(sameSide.length,1)
+assert(!sameSide[0].crossing)
+for(const end of [0,-1])assert(Math.abs(dist(sameSide[0].inner.at(end)!,sameSide[0].outer.at(end)!)-3)<1e-6)
+
+const cycleMesh=world.root.getObjectByName('paths') as Mesh
+const cycleAttributes=cycleMesh.geometry.attributes
+const rgb=new Color()
+function painted(p:Point,ink:number){
+  for(let i=0;i<cycleAttributes.position.count;i+=3){
+    if(rgb.fromBufferAttribute(cycleAttributes.color,i).getHex()!==ink)continue
+    const vertex=(k:number)=>({x:cycleAttributes.position.getX(i+k),z:cycleAttributes.position.getZ(i+k)})
+    const a=vertex(0),b=vertex(1),c=vertex(2)
+    if(Math.abs(areas(a,b,c))<1e-6)continue
+    const parts=[areas(a,b,p),areas(b,c,p),areas(c,a,p)]
+    if(parts.every(v=>v>=-1e-4)||parts.every(v=>v<=1e-4))return true
+  }
+  return false
+}
+for(const p of cycle.points)assert(painted(p,0xa55547),'uninterrupted red crossing surface')
+const midpoint=(a:Point,b:Point)=>({x:(a.x+b.x)/2,z:(a.z+b.z)/2})
+const left=midpoint(cycle.inner[4],cycle.inner[5]),right=midpoint(cycle.outer[4],cycle.outer[5])
+for(const u of [.12,.88])
+  assert(painted({x:left.x+(right.x-left.x)*u,z:left.z+(right.z-left.z)*u},0xffedde),'marked crossing edges')
 
 // Check actual coloured road triangles. No stripe may overlap an active
 // pedestrian crossing, including when a dash straddles the arm boundary.
@@ -77,4 +120,4 @@ flat.routes=[through,branch]
 checkPaint(build(flat),3)
 through.crosswalk=branch.crosswalk=false
 checkPaint(build(flat),0)
-console.log('Lindenhafen elbows, 20 path corners, 7 crossings and solid/double line clipping OK')
+console.log('Lindenhafen elbows, cycle crossing and curves, 7 zebras and solid/double line clipping OK')

@@ -1,6 +1,6 @@
 import {bands,corners,sideGap,streetSeams} from './edges'
 import {dist,type Route} from './model'
-import {shift,type Junction,type Track} from './network'
+import {shift,crossingBands,sidewalkLift,type Junction,type Track,type Node3} from './network'
 
 // Join the same three-metre bands and curb curves as the road mesh. A cut
 // sidewalk is a real endpoint unless the next strip shares its seam.
@@ -10,19 +10,22 @@ export function sidewalkRuns(tracks:Map<Route,Track>,junctions:Junction[]){
  for(const [road,t] of tracks){
    if(road.kind!=='road')continue
    const local=seams.filter(j=>j.links.some(l=>l.route===road))
+   const crossings=crossingBands(road,local)
    for(const side of [-1,1])for(const band of bands(road,side)){
      let track:Track=[]
      const add=()=>{if(track.length>1)runs.push({track,bike:band.kind==='bike'});track=[]}
      const offset=side*(band.offset+1.5)
+     const point=(p:Node3)=>({...shift(p,offset),y:p.y+sidewalkLift(road,crossings,p.length)-.18})
      for(let i=1;i<t.length;i++){
-       if(local.some(j=>sideGap(j,road,t[i-1],t[i],side))){add();continue}
-       if(!track.length)track.push(shift(t[i-1],offset))
-       track.push(shift(t[i],offset))
+       if(local.some(j=>sideGap(tracks,j,road,t[i-1],t[i],side))){add();continue}
+       if(!track.length)track.push(point(t[i-1]))
+       track.push(point(t[i]))
      }
      add()
    }
  }
  for(const c of corners(tracks,seams)){
+   if(c.kind==='verge')continue
    const wide=(i:number)=>dist(c.inner.at(i)!,c.outer.at(i)!)>1
    if(wide(0)&&wide(-1))runs.push({track:c.points,bike:c.kind==='bike'})
  }

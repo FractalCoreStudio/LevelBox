@@ -1,8 +1,11 @@
 import {landModes,travelNames,type Vehicle} from './rides'
-import {generateTile,paintLots} from './tiles'
-import {busTarget,type Plot,type TileSettings,plotsOf,STEP} from './model'
+import {passengerHUD} from './ride-hud'
+import './interaction.css'
+import {biomePalette,generateTile,newTileSeed,paintLots,tileOptions,tileProfile,tileSampler} from './tiles'
+import {climateField} from './ecology'
+import {busTarget,type Plot,type TileBiome,type TileLandscape,type TileSettings,plotsOf,STEP,tileBiomes,tileLandscapes} from './model'
 import {harbor,createHarbor} from './harbor'
-import {alignPlatforms,amenity,connections,endpointStations,overlaps,stationFit,stationGround,syncHubs,type Amenity} from './hubs'
+import {alignPlatforms,amenity,beginPlatformResize,connections,endpointStations,overlaps,stationFit,stationGround,syncHubs,type Amenity} from './hubs'
 import { railSide, platforms } from './railway'
 import { atDistance } from './network'
 import {makeShape,applyLandscape,refreshRegions,enclosed,prepareBlock,inside,zoneLabels} from './landscape'
@@ -82,6 +85,11 @@ import { readProject, exportFile } from './files'
 import * as ui from './ui'
 import { el, act, groups, names, subtools, dims, type Mode, type Tool } from './ui'
 
+import {stationChannel,stationPreview} from './station-preview'
+import {openWorldPlanner} from './world-planner'
+import {landHit,type LandHit} from './land-pick'
+let syncStation:(()=>void)|undefined
+let stationHandle:string|undefined
 const demo=(window as {__lbDemo?:string}).__lbDemo
 const trafficExample=(window as {__lbTrafficSample?:string}).__lbTrafficSample
 let originalProject:{map:Project;undo:Project[];redo:Project[];snapshot:string}|undefined
@@ -178,8 +186,9 @@ const currentPerson = () => map.people?.find((p) => p.id === crowd.selected)
 const compact = () => innerWidth < 860
 import {assetDefaults} from './metrics'
 import {drawBeach,beachCells,beachProfile,paintBeach,shoreline} from './beach'
+import {authoredProfile, beachPresets, bindTerrainPreview, matchesProfile} from './terrain-preview'
 const scale = () => map.settings.size / 1000
-const beachSpec=()=>({width:dims.sandWidth/scale(),shelf:dims.shelf/scale(),drop:dims.drop/scale()})
+const beachSpec=()=>authoredProfile({width:dims.sandWidth,shelf:dims.shelf,drop:dims.drop},scale())
 const atBeach=()=>tool==='water'&&mode==='beachPaint'
 const coastalSnap=(p:Point)=>shoreline(map,p,clamp(34/view.scale,12,55))
 function putBeach(r?:Route){
@@ -190,7 +199,7 @@ function putBeach(r?:Route){
 const isLine = () =>
   tool !== 'island' &&
   tool !== 'people' &&
-  (atBeach()&&dims.beachCurve||['road', 'river', 'rail', 'pier', 'foot', 'bike','trail','ridge','woods','grassland','clearing'].includes(mode)) &&
+  (atBeach()&&dims.beachCurve||['road', 'river', 'rail', 'pier', 'foot', 'bike','trail','ridge','woods','grassland','clearing','pond'].includes(mode)) &&
   tool !== 'select' &&
   tool !== 'pan'
 const isBrush = () =>
@@ -257,6 +266,8 @@ const localDesign=createLocalDesign({project:()=>map,view,selected:()=>selected,
   select:(o:Item|null)=>{choose('select');selected=o;view.outline(o);updatePanel()},
   choose:(kind:ObjectKind)=>choose(ui.groupOf(kind),kind), tool:()=>tool,notify})
 function updatePanel() {
+  if(selected?.kind!=='station'||selected.id!==stationHandle)stationHandle=undefined
+  syncStation?.()
   if (!closed && (!selected || !('points' in selected))) {
     view.section = view.sectionHover = undefined
     extending = ''
@@ -274,6 +285,11 @@ function updatePanel() {
   const unfolded = new Set(
     [...inspector.querySelectorAll<HTMLDetailsElement>('details[open]')].map((e) => e.dataset.fold),
   )
+  const active = document.activeElement as HTMLElement | null
+  const routeOption = active instanceof HTMLInputElement && active.type === 'radio' && active.closest('.route-choices')
+    ? active : undefined
+  const routeAction = active instanceof HTMLButtonElement && active.closest('.route-pills')
+    ? active.dataset.a : undefined
   const scroll = inspector.scrollTop
   const gen = tool === 'select' || tool === 'pan'
   const title = selected ? ('points' in selected&&selected.shape?zoneLabels[selected.shape]:names[ui.editorMode(selected)][0]) : gen ? 'Generator' : groups[tool][0]
@@ -289,7 +305,9 @@ function updatePanel() {
   const showGuide=category && !selected && !points.length && modes.length && !['island','erase','pan','select','people'].includes(category)
   const prefix=selected&&'points' in selected&&selected.kind!=='tunnel'&&!selected.shape?ui.editLine(selected,scale(),extending,magnet,view.section,extensionShape):
     showGuide?'<div class="lb-discover"><button class="action secondary" data-a="drawing" aria-pressed="'+drawing+'">'+(drawing?'Nur zeichnen ✓':'Nur zeichnen')+'</button>'+
-    (['road','rail'].includes(tool)&&isLine()?ui.snapOptions(magnet,tool==='rail'):'')+'</div>':''
+    (['road','rail'].includes(tool)&&isLine()&&hasNetworkSnap(mode)?ui.snapOptions(magnet,mode):'')+'</div>'+
+    (['road','rail'].includes(tool)&&isLine()&&hasNetworkSnap(mode)&&magnet?
+      '<small class="snap-hint"><kbd>Tab</kbd> wechselt das Fangziel. '+(drawing?'Klick setzt einen Anker.':'<kbd>Strg + Klick</kbd> startet am vorhandenen Weg.')+'</small>':''):''
   const content =
     tool === 'island'
       ? ui.islandPanel(island, shape, points.length, preview, map, scale(), closed, editingIsland, view.section)
@@ -302,6 +320,7 @@ function updatePanel() {
               view.active,
               'x' in selected ? view.world.access.doors.get(selected) : undefined,
               view.survey.xray,
+              'points' in selected?view.world.paths.get(selected):undefined,
             ) +
             ('points' in selected && routeType(selected)
               ? ui.connections(view.world.junctions, selected)
@@ -311,6 +330,20 @@ function updatePanel() {
             : ui.toolOptions(tool, mode, !!points.length, scale(), map, view.survey.xray,points.length)
   const transform = selected && 'x' in selected ? ui.transformBar(selected) : ''
   ui.panel(title, im, prefix+transform+content, view.hidden, folded, expanded, !!selected || !gen)
+  contextualHelp()
+  const point=inspector.querySelector<HTMLElement>('.land-nodes [aria-pressed=true]')
+  if(point)point.parentElement!.scrollLeft=point.offsetLeft-point.parentElement!.offsetLeft-85
+  if(syncStation && selected?.kind==='station' && selected.attached && !originalProject){
+    const control=document.createElement('button')
+    control.className='action secondary'
+    control.dataset.a='viewport-station'
+    control.setAttribute('aria-pressed',String(!!stationHandle))
+    control.textContent=stationHandle?'Viewport-Griff ausblenden':'Im UE-Viewport verschieben'
+    control.title='Den temporären Griff in Unreal entlang des Gleises ziehen. Die Platzierung bleibt unverändert.'
+    inspector.querySelector('.content')?.prepend(control)
+  }
+  bindTerrainPreview(inspector,map,selected&&'points' in selected&&selected.shape==='beach'
+    ? selected.knots?.[view.active] : atBeach()?points.at(-1):undefined)
   const finish=inspector.querySelector<HTMLElement>('[data-a="finish"]')
   if(finish){
     const row=document.createElement('div')
@@ -322,6 +355,13 @@ function updatePanel() {
   }
   for (const e of inspector.querySelectorAll<HTMLDetailsElement>('details'))
     e.open = unfolded.has(e.dataset.fold)
+  if (routeOption)
+    Array.from(inspector.querySelectorAll<HTMLInputElement>('.route-choices input')).find(
+      input => input.name === routeOption.name && input.value === routeOption.value,
+    )?.focus({ preventScroll: true })
+  if (routeAction)
+    inspector.querySelector<HTMLButtonElement>(`.route-pills [data-a="${CSS.escape(routeAction)}"]`)
+      ?.focus({ preventScroll: true })
   if (expanded) inspector.scrollTop = inspector.scrollHeight
   else inspector.scrollTop = scroll
   localDesign.refresh()
@@ -381,7 +421,7 @@ function checkpoint() {
   if (undo.length > 24) undo.shift()
   redo.length = 0
 }
-function commit(adjust = true) {
+function commit(adjust = true, alignRail = true) {
   view.movingCross=undefined
   identify(map)
   if (adjust) {
@@ -400,7 +440,7 @@ function commit(adjust = true) {
     composeRivers(map)
     refreshRegions(map,prev)
     if(prev)syncTrails(map,prev)
-    if(!issue)alignPlatforms(map,view.world.junctions)
+    if(!issue&&alignRail)alignPlatforms(map,view.world.junctions)
     if(selected?.kind==='tunnel'&&prev&&!issue){
       const bore=selected,old=prev.routes.find(q=>q.id===bore.id)
       if(old)for(const i of [0,-1]){
@@ -430,7 +470,7 @@ function commit(adjust = true) {
             break
           }
           if (!old || JSON.stringify(old.points) !== JSON.stringify(r.points))
-            attach(map, r, old, magnet ? .1 : .001)
+            attach(map, r, old, 0, view.world.junctions)
         }
       }
     for (const r of map.routes)
@@ -466,6 +506,7 @@ function commit(adjust = true) {
   reconcilePeople(map)
   view.refresh(map)
   view.outline(selected)
+  syncStation?.()
   save()
   localDesign.refresh()
 }
@@ -534,6 +575,7 @@ function history(back: boolean) {
 }
 function resetEditing() {
   view.movingCross=undefined
+  view.platformResize=undefined
   popup.hidden = true
   extending = ''
   view.section = view.sectionHover = undefined
@@ -619,7 +661,7 @@ function clearDraft() {
   view.outline(selected)
 }
 function penGuide(k: Knot[], active = k.length - 1) {
-  view.outline(null, [], 0, { k, smooth: dims.smooth, active, band: atBeach()?beachSpec().width*2:mode==='river'?dims.w:mode==='ridge'?dims.spread*2:0, closed:['woods','grassland','clearing'].includes(mode),river:mode==='river',stops:mode==='trail'&&dims.automatic })
+  view.outline(null, [], 0, { k, smooth: dims.smooth, active, band: atBeach()?beachSpec().width*2:mode==='river'?dims.w:mode==='ridge'?dims.spread*2:0, closed:['woods','grassland','clearing','pond'].includes(mode),river:mode==='river',stops:mode==='trail'&&dims.automatic })
 }
 function redrawGuides() {
   if (tool === 'island') showIsland(points)
@@ -864,11 +906,11 @@ function erase(e: Entity) {
 function unhide(layer: Layer) {
   if (view.hidden.delete(layer)) updatePanel()
 }
-function closestTrack(p: Point, kind: string) {
+function closestTrack(p: Point, kind: string, accepts: (r:Route)=>boolean = ()=>true) {
   let best = Infinity,
     route: Route | undefined
   for (const r of map.routes)
-    if (!r.yard && (r.kind === kind || (kind === 'any' && (r.kind === 'road' || r.kind === 'rail')))) {
+    if (!r.yard && accepts(r) && (r.kind === kind || (kind === 'any' && (r.kind === 'road' || r.kind === 'rail')))) {
       const n = nearest(p, r)
       if (n.d < best) {
         best = n.d
@@ -884,44 +926,44 @@ function closestTrack(p: Point, kind: string) {
   return { ...near, route, y: bestPoint.y }
 }
 import {pierLanding} from './model'
-import {streetLip,frontageLip} from './connections'
-function captureLine(p:Point,kind:string,skip?:Route){
- view.snapTarget=undefined
- if(kind==='pier'){
-   const n=pierLanding(map,p,Math.max(10,clamp(15/view.scale,2,18)))
-   if(n)return view.snapTarget=n.point
- }
- if(!magnet||!['road','foot','bike','rail'].includes(kind))return
- const nearby=map.routes.filter(r=>!r.yard&&r!==skip&&!view.hidden.has(layerOf(r))&&(kind==='rail'?r.kind==='rail':r.kind===kind||r.kind==='road'))
- const limit=clamp(15/view.scale,1.8,25)
- let best=limit
- let target:Point|undefined
- if(kind==='road'||kind==='rail')for(const bore of map.routes){
-   if(bore.kind!=='tunnel'||(bore.interior??'road')!==kind||view.hidden.has(layerOf(bore)))continue
-   for(const tip of [bore.points[0],bore.points.at(-1)!]){
-     const gap=dist(tip,p)
-     if(gap<best){best=gap;target=tip}
-   }
- }
- const pedestrian=kind==='foot'||kind==='bike'
- for(const r of nearby)if(!pedestrian||r.kind!=='road')for(const end of [r.points[0],r.points.at(-1)!]){
-   const d=dist(end,p)
-   if(d<best){best=d;target=end}
- }
- if(!target)for(const r of nearby){
-   const n=nearest(p,r)
-   if(pedestrian&&r.kind==='road'){
-     const t=view.world.tracks.get(r)
-     if(!t||n.d>r.w/2+14+Math.min(limit,5))continue
-     const q=streetLip(r,t,p,points.at(-1))
-     if(!q||q.bridge||!onMap(map,q.x,q.z))continue
-     const gap=Math.min(q.gap,n.d<=q.width?0:Infinity)
-     if(gap<best&&gap<5){best=gap;target=q}
-     continue
-   }
-   if(n.d<best){best=n.d;target=n.point}
- }
- if(target)return view.snapTarget={x:target.x,z:target.z}
+import {frontageLip} from './connections'
+import { candidates, snapRadius, type Snap } from './snapping'
+const branchTargets=new WeakMap<Point,Snap>()
+const hasNetworkSnap=(kind:string)=>['road','foot','bike','rail'].includes(kind)||(kind==='trail'&&!dims.automatic)
+function captureLine(p:Point,kind:string,skip?:Route,pointer?:PointerEvent){
+  if(!magnet||!hasNetworkSnap(kind)){
+    view.snapTarget=undefined
+    if(kind==='pier'){
+      const n=pierLanding(map,p,Math.max(10,clamp(15/view.scale,2,18)))
+      if(n)return view.snapTarget=n.point
+    }
+    return
+  }
+  if(view.snapTarget)view.snapTarget=undefined
+  const index=drag?.grip?.i??0
+  const first=skip ? extending?extending==='first':index===0 : !points.length
+  const from=skip ? extending?skip.points.at(first?0:-1):skip.knots?.[first?1:index-1] : points.at(-1)
+  const profile=skip??dims
+  const branch=!skip&&first&&dims.branch&&(kind==='road'||kind==='rail')
+  const manualStairs=kind==='foot'&&(skip?skip.stairs:dims.stairs)==='manual'
+  const lift=kind==='road'||kind==='rail'?(first?profile.startHeight:profile.endHeight)
+    :manualStairs&&!first?profile.lift:undefined
+  const screen=!view.plan&&pointer?view.snapScreen(pointer.clientX,pointer.clientY):undefined
+  const cursor=screen?.p??p, cursorScale=screen?1:view.scale
+  const hits=candidates({
+    map, tracks:view.world.tracks, paths:view.world.paths, junctions:view.world.junctions,
+    visible:r=>!view.hidden.has(layerOf(r))&&(!branch||r.kind===kind&&(!dock||dock===r)),
+    kind:kind==='trail'?'foot':kind, p, zoom:view.scale, screen, skip, from, branch,
+    keep:view.snaps.pinnedKey(cursor,cursorScale),
+    manualStairs,
+    endpoint:!skip||!!extending||first||index===(skip.knots?.length??0)-1,
+    bridge:profile.base==='bridge', grid:snap&&!branch,
+    lift,
+    fromLift:points.length===1&&(kind==='road'||kind==='rail')?dims.startHeight:undefined,
+    loop:!skip&&kind==='rail'&&points.length>=3?points[0]:undefined,
+  })
+  const active=view.snaps.update(hits,cursor,cursorScale,p)
+  if(active&&!active.blocked)return {...active.point}
 }
 function appendPoint(r:Route,point:Knot, previewOnly = false){
  const start=extending==='first'
@@ -957,30 +999,37 @@ function appendPoint(r:Route,point:Knot, previewOnly = false){
  commit()
  updatePanel()
 }
-function snapPoint(p: Point) {
-  view.snapTarget=undefined
+function snapPoint(p: Point, pointer?:PointerEvent) {
+  if(!isLine())view.snapTarget=undefined
   if(tunnelling()&&dims.autoConnect){
-    const tip=portalSnap(map,p,dims.interior,clamp(15/view.scale,1.8,25),undefined,r=>!view.hidden.has(layerOf(r)))
+    const tip=portalSnap(map,p,dims.interior,snapRadius(view.scale),undefined,r=>!view.hidden.has(layerOf(r)))
     if(tip)return view.snapTarget=tip
   }
   if(isLine()){
-    if(mode==='rail' && magnet && points.length>=3 && dist(p,points[0])*view.scale<12)
-      return view.snapTarget={x:points[0].x,z:points[0].z}
-    const exact=captureLine(p,mode)
+    const exact=captureLine(p,mode,undefined,pointer)
     if(exact)return exact
+    if(view.snaps.active?.blocked)return p
   }
   if (isLine() && dims.branch && !points.length && (mode === 'road' || mode === 'rail')) {
-    if (dock) return nearest(p, dock).point
-    const n = closestTrack(p, mode)
-    if (n && n.d < Math.max(n.route.w, 15)) return n.point
+    if (dock&&!view.hidden.has(layerOf(dock))) return nearest(p, dock).point
+    if(!magnet){
+      const n = closestTrack(p, mode)
+      if (n && !view.hidden.has(layerOf(n.route)) && n.d < snapRadius(view.scale)) return n.point
+    }
   }
   if(!snap)return p
   return {x:Math.round(p.x/10)*10,z:Math.round(p.z/10)*10}
 }
-function inspectRoute(r:Route){
-  points=[];selected=r;tool='select';view.active=0;folded=false;extending=''
+function inspectRoute(r:Route,index=0){
+  points=[];selected=r;tool='select';view.active=index;folded=false;extending=''
+  if(view.hidden.delete(layerOf(r)))view.visibility()
   view.snapTarget=undefined
-  view.outline(r);updatePanel();inspector.scrollTop=0
+  view.outline(r);updatePanel();updateButtons();inspector.scrollTop=0
+}
+function openLand(target:LandHit){
+  if('island' in target){choose('island');islandAction('island-edit-'+target.island)}
+  else inspectRoute(target.route,target.index)
+  if(compact())inspector.classList.add('open')
 }
 function acceptShape(r:Route,block=false){
   if((map.shapes?.length??0)>=120||r.knots!.length>512){notify('Zu viele Flächen oder Anker.');return}
@@ -1021,20 +1070,28 @@ function layPath() {
     const q=t.reduce((a,b)=>dist(a,p)<dist(b,p)?a:b)
     return n.route.base==='bridge'||!!q.bridge
   })){notify('Zuweg am Brückenkopf auf festem Boden anschließen.');return}
+  let branchHost:ReturnType<typeof closestTrack>
   if (dims.branch && (mode === 'road' || mode === 'rail')) {
-    const first = closestTrack(points[0], mode)
-    if (!first || first.d > 0.05) {
+    const target=branchTargets.get(points[0])
+    const parent=target?.route??dock
+    branchHost=closestTrack(points[0],mode,r=>!view.hidden.has(layerOf(r))&&(!parent||parent===r))
+    if (!branchHost || branchHost.d > 0.05) {
       points = []
       updatePanel()
       view.outline(null)
       notify('Starte den Abzweig auf einer vorhandenen Strecke.')
       return
     }
+    if(target&&target.y!==undefined&&target.route===branchHost.route){
+      branchHost.point=target.point
+      branchHost.y=target.y
+    }
   }
   if(atBeach()){putBeach(drawBeach(points,beachSpec()));return}
-  if(['ridge','grassland','woods','clearing'].includes(mode)){
+  if(['ridge','grassland','woods','clearing','pond'].includes(mode)){
     if(mode!=='ridge'&&points.length<3){notify('Setze mindestens drei Punkte.');return}
     const s=makeShape(mode as LandKind,points,map.settings.seed+(map.shapes?.length??0),dims.spread,dims.rise,dims.areaCover)
+    if(mode==='pond'){s.bank=dims.lakeBank;s.depth=dims.lakeDepth}
     acceptShape(s)
     return
   }
@@ -1114,10 +1171,10 @@ function layPath() {
       const { steps, length } = pathProfile(map, r)
       notify('Gehweg · ' + length.toFixed(1) + ' m · ' + steps + ' Stufen')
     }
-    if (r.branch) {
-      const n = closestTrack(path[0], mode)!
+    if (r.branch&&branchHost) {
+      const n = branchHost
       if(mode==='rail'){
-        const parent=dock??n.route
+        const parent=n.route
         r.tracks=1;r.w=railWidths[1]
         r.knots![0].x=n.point.x;r.knots![0].z=n.point.z;resample(r)
         const gap=(parent.w+r.w)*.5
@@ -1139,7 +1196,6 @@ function layPath() {
         return
       }
       if (cut) notify('Strecke bis zum letzten sicheren Landpunkt gekürzt.')
-      attach(map, r, undefined, magnet ? .1 : .001)
     }
     map.routes.push(r)
     unhide(layerOf(r))
@@ -1582,6 +1638,85 @@ function rename() {
   }
 }
 let tileTarget:Plot=[0,0]
+function tilePanelSettings():TileSettings {
+  const field=(name:string)=>popup.querySelector<HTMLInputElement>('[data-k="tile'+name+'"]')!
+  const choice=(name:string)=>popup.querySelector<HTMLButtonElement>('[data-tiles="'+name+'"] [aria-pressed="true"]')!.dataset.a!.split(':')[2]
+  return {
+    landscape:choice('landscape') as TileLandscape,
+    biome:choice('biome') as TileBiome,
+    seed:clamp(Math.round(+field('Seed').value),0,999999),
+    relief:+field('Relief').value,water:+field('Water').value,density:+field('Density').value,
+    trees:field('Trees').checked,roads:field('Roads').checked,houses:field('Houses').checked,
+  }
+}
+function updateTilePreview() {
+  const s=tileOptions(map,tileTarget,tilePanelSettings())
+  const {landscape,biome}=tileProfile(s), sample=tileSampler(map,tileTarget,s)
+  const picture=popup.querySelector<HTMLCanvasElement>('.tile-preview canvas')!
+  const label=tileLandscapes[landscape]+' · '+tileBiomes[biome]
+  popup.querySelector('.tile-preview figcaption')!.textContent=label
+  picture.setAttribute('aria-label','Geländevorschau: '+label)
+  const context=picture.getContext('2d')
+  if(!context)return
+  const {width,height:h}=picture, data=context.createImageData(width,h)
+  // The target stays square. Include its real neighbours, including any
+  // hand-sculpted relief, so an inlet or a ridge can be followed across the edge.
+  const [col,row]=tileTarget,tx=col*1000,tz=row*1000
+  const plots=plotsOf(map)
+  const occupied=plots.some(([x,z])=>col===x&&row===z)
+  const region=occupied?map:{...map,tiles:{left:0,right:0,top:0,bottom:0,...map.tiles,plots:[...plots,tileTarget]}}
+  const climate=climateField(region,([i,j])=>{
+    if(i===col&&j===row)return biome
+    const neighbor=map.tiles?.settings?.[i+','+j]
+    return neighbor&&(neighbor.biome||neighbor.landscape)?tileProfile(neighbor).biome:'temperate'
+  })
+  const step=1380/h
+  const terrainAt=(x:number,z:number)=>Math.abs(x)<=500&&Math.abs(z)<=500?sample(x,z):
+    onMap(map,x+tx,z+tz)?height(map,x+tx,z+tz):NaN
+  const terrain=new Float32Array(width*h)
+  for(let j=0;j<h;j++)for(let i=0;i<width;i++){
+    const x=(i+.5-width/2)*step,z=(j+.5-h/2)*step,y=terrainAt(x,z)
+    const idx=j*width+i
+    terrain[idx]=y
+    if(!Number.isFinite(y))continue
+    const prior=i&&j?terrain[idx-width-1]:y
+    const shade=Number.isFinite(prior)?clamp((y-prior)*2.1,-45,60):0
+    let r=0,g=0,b=0
+    climate(x+tx,z+tz,(name,w)=>{
+      const palette=biomePalette[name]
+      const color=y<0?(y<-6?0x387192:0x6399a3):y<4?0xdcc48d:y>141?0xd3d5ca:y>80?palette.rock:y>31?palette.high:palette.low
+      r+=(color>>16)*w;g+=((color>>8)&255)*w;b+=(color&255)*w
+    })
+    const k=idx*4
+    data.data[k]=r+shade;data.data[k+1]=g+shade;data.data[k+2]=b+shade;data.data[k+3]=255
+  }
+  context.putImageData(data,0,0)
+  context.save()
+  context.translate(width/2,h/2);context.scale(1/step,1/step)
+  for(const r of map.routes){
+    if(r.id==='tile'+String(col).replace('-','n')+'x'+String(row).replace('-','n')+'road')continue
+    context.strokeStyle=r.kind==='river'?'#65b6db':'#2e373c'
+    context.lineWidth=Math.max(step,r.w)
+    context.beginPath()
+    for(const p of r.points)context.lineTo(p.x-tx,p.z-tz)
+    context.stroke()
+  }
+  context.lineWidth=step;context.strokeStyle='#e3ffac';context.setLineDash([4*step,3*step])
+  context.strokeRect(-500,-500,1000,1000)
+  context.restore()
+}
+function openTilePanel(plot:Plot,x:number,y:number) {
+  tileTarget=plot
+  const stored=map.tiles?.settings?.[plot.join(',')]
+  const exists=plotsOf(map).some(([i,j])=>i===plot[0]&&j===plot[1])
+  popup.dataset.name='tile'
+  popup.innerHTML=ui.tilePanel(tileOptions(map,plot,{seed:stored?.seed??newTileSeed()}),exists)
+  popup.hidden=false
+  popup.style.left=clamp(x-popup.offsetWidth,8,Math.max(8,innerWidth-popup.offsetWidth-8))+'px'
+  popup.style.top=clamp(y-popup.offsetHeight*.6,8,Math.max(8,innerHeight-popup.offsetHeight-8))+'px'
+  updateTilePreview()
+  popup.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({preventScroll:true})
+}
 function buildTile(plot:Plot,settings:TileSettings){
   const exists=plotsOf(map).some(([x,z])=>x===plot[0]&&z===plot[1])
   if(!exists&&!neighbors(map).some(([x,z])=>x===plot[0]&&z===plot[1]))return
@@ -1604,17 +1739,40 @@ inspector.addEventListener('contextmenu',e=>{
   const target=(e.target as Element).closest<HTMLElement>('.plot-map [data-a]')
   if(!target)return
   e.preventDefault()
-  const [cmd,x,z]=target.dataset.a!.split(':')
-  tileTarget=[+x,+z]
-  popup.dataset.name='tile'
-  popup.innerHTML=ui.tilePanel({...map.settings,seed:dice(),...map.tiles?.settings?.[x+','+z]},cmd==='regen')
-  popup.hidden=false
-  popup.style.left=clamp(e.clientX-popup.offsetWidth,8,innerWidth-popup.offsetWidth-8)+'px'
-  popup.style.top=clamp(e.clientY-popup.offsetHeight*.6,8,innerHeight-popup.offsetHeight-8)+'px'
+  const [,x,z]=target.dataset.a!.split(':')
+  openTilePanel([+x,+z],e.clientX,e.clientY)
 })
 const dice = () => Math.floor(10000 + Math.random() * 90000)
 import {manageLines} from './bus-manager'
 async function action(a: string) {
+  if(a.startsWith('landnode-')&&selected&&'points' in selected&&selected.shape){
+    view.active=Number(a.slice(9));view.outline(selected);updatePanel();return
+  }
+  if(a.startsWith('edit-isle-')){openLand({island:Number(a.slice(10))});return}
+  if(selected&&'points' in selected&&selected.shape&&a==='landform-dice'){
+    checkpoint();selected.seed=dice();commit();updatePanel();return
+  }
+  if(selected&&'points' in selected&&selected.shape==='ridge'&&a==='level-peaks'){
+    const r=selected,value=r.knots![view.active].peak??r.rise??70
+    checkpoint();r.rise=value
+    for(const k of r.knots!)k.peak=value
+    resample(r);commit();updatePanel();return
+  }
+  if(a==='plan-region'||a==='plan-city'){
+    if(points.length||preview||extending||view.walking||box.open)return
+    popup.hidden=true;tip.hidden=true
+    openWorldPlanner(box,map,pending,a==='plan-city',(next,keep)=>{
+      checkpoint()
+      load(next,undefined,keep)
+      notify((keep?'Stadt hinzugefügt':'Region übernommen')+' · Strg Z zum Rückgängigmachen')
+    })
+    return
+  }
+  if(a==='viewport-station'&&syncStation&&selected?.kind==='station'&&!originalProject){
+    stationHandle=stationHandle?undefined:selected.id
+    updatePanel()
+    return
+  }
   tip.hidden = true
   if(a==='local-design'){
     if(points.length||preview||extending||view.walking){notify('Beende zuerst die laufende Bearbeitung oder Erkundung.');return}
@@ -1622,6 +1780,30 @@ async function action(a: string) {
   }
   if(a==='beach-brush'||a==='beach-curve'){
     dims.beachCurve=a==='beach-curve';view.outline(null);updatePanel();return
+  }
+  if(a==='brush-reset'&&!selected&&Object.hasOwn(brushes,mode)){
+    const [radius,power,softness]=brushes[mode as SculptMode]
+    Object.assign(dims,{radius,power,softness})
+    rememberBrush();updatePanel()
+    act(a).focus({preventScroll:true});return
+  }
+  if(a.startsWith('beach-preset-')){
+    const preset=beachPresets.find(p=>'beach-preset-'+p.id===a)
+    if(!preset)return
+    const {width,shelf,drop}=preset
+    if(selected&&'points' in selected&&selected.shape==='beach'){
+      const k=selected.knots![view.active]
+      const profile=authoredProfile(preset,scale())
+      if(!k||matchesProfile(beachProfile(k),profile))return
+      checkpoint()
+      Object.assign(k,profile)
+      resample(selected);commit()
+    }else if(!selected&&atBeach()){
+      Object.assign(dims,{sandWidth:width,shelf,drop})
+      if(points.length)penGuide(points)
+    }else return
+    updatePanel()
+    act(a)?.focus({preventScroll:true});return
   }
   if(a==='beach-all'&&selected&&'points' in selected&&selected.shape==='beach'){
     const profile=beachProfile(selected.knots![view.active])
@@ -1636,6 +1818,31 @@ async function action(a: string) {
       checkpoint();map.busLines=lines;commit(false);updatePanel()
       notify(lines.length?'Buslinien gespeichert · Rückfahrt automatisch':'Automatische Buslinien aktiv')
     });return
+  }
+  if(a==='rail-seat'){view.passenger.seat();return}
+  if(a==='rail-exit'){
+    const issue=view.passenger.alight()
+    if(issue)notify(issue)
+    return
+  }
+  if(['ride-passenger','rail-ride','rail-current','rail-board','rail-wait'].includes(a)){
+    popup.hidden=true
+    if(preview||points.length||extending){notify('Beende zuerst die laufende Bearbeitung.');return}
+    const running=view.running,hidden=view.hidden.delete('rail')
+    if(hidden)view.visibility()
+    if(!running)view.traffic(true)
+    const issue=a==='rail-wait'&&selected?.kind==='station'?view.passenger.waitAt(selected):
+      view.passenger.board(view.walking?view.eye.position:view.focus,a==='rail-board',
+      a==='rail-current'?view.trainIndex:undefined)
+    if(issue){
+      if(!running)view.traffic(false)
+      if(hidden){view.hidden.add('rail');view.visibility()}
+      notify(issue);return
+    }
+    pickingWalk=false
+    ui.trafficLabel(true)
+    if(view.passenger.riding)passengerHUD()
+    return
   }
   if(a==='bus-seat'){view.mobility?.seat();return}
   if(a==='board'||a==='alight'||a==='request-stop'){
@@ -1858,17 +2065,36 @@ async function action(a: string) {
     view.snapTarget=undefined
     view.outline(selected);updatePanel();return
   }
-  if(a==='tile-dice'){el<HTMLInputElement>('#tileSeed').value=String(dice());return}
+  if(a==='tile-dice'){
+    const field=el<HTMLInputElement>('#tileSeed')
+    field.value=String(newTileSeed(Number(field.value)))
+    updateTilePreview()
+    return
+  }
+  if(a.startsWith('tile-choice:')){
+    const [,group,value]=a.split(':')
+    for(const choice of popup.querySelectorAll<HTMLButtonElement>('[data-tiles="'+group+'"] button'))
+      choice.setAttribute('aria-pressed',String(choice.dataset.a===`tile-choice:${group}:${value}`))
+    updateTilePreview()
+    return
+  }
   if(a==='tile-apply'){
-    const val=(name:string)=>popup.querySelector<HTMLInputElement>('[data-k="tile'+name+'"]')!
-    const settings:TileSettings={land:val('Land').value as Settings['land'],seed:clamp(Math.round(+el<HTMLInputElement>('#tileSeed').value),0,999999),
-       relief:+val('Relief').value,water:+val('Water').value,density:+val('Density').value,trees:val('Trees').checked,roads:val('Roads').checked,houses:val('Houses').checked}
+    const settings=tilePanelSettings()
     popup.hidden=true
     buildTile(tileTarget,settings);return
   }
+  if(a.startsWith('plot-options:')){
+    const [,i,j]=a.split(':')
+    const trigger=inspector.querySelector<HTMLElement>('[data-a="'+a+'"]')
+    const rect=trigger?.getBoundingClientRect()
+    openTilePanel([+i,+j],rect?.left??innerWidth/2,rect?.top??innerHeight/2)
+    return
+  }
   if(a.startsWith('plot:')||a.startsWith('regen:')){
-    const [cmd,i,j]=a.split(':')
-    buildTile([+i,+j],cmd==='regen'?{seed:dice()}:{})
+    const [,i,j]=a.split(':')
+    const stored=map.tiles?.settings?.[i+','+j]
+    popup.hidden=true
+    buildTile([+i,+j],{landscape:stored?.landscape??stored?.land??'auto',seed:newTileSeed(stored?.seed)})
     return
   }
   if (a.startsWith('edges-')) {
@@ -2104,7 +2330,7 @@ async function action(a: string) {
       case 'snap':
         snap = !snap
         act(a).classList.toggle('on', snap)
-        notify(snap ? 'Einrasten aktiviert' : 'Einrasten deaktiviert')
+        notify(snap ? 'Rasterfang an · '+(10*scale()).toLocaleString('de-DE')+' m' : 'Rasterfang aus')
         break
       case 'traffic':
         if (
@@ -2256,7 +2482,10 @@ document.addEventListener('input', (e) => {
   } else if (['lanes', 'tracks', 'parkAngle', 'forwardLanes','boreTracks'].includes(key)) val = Number(input.value)
   else if (input.type === 'checkbox') val = input.checked
   else if (key === 'seed' || key === 'size') val = clamp(Math.round(Number(val)), 0, 999999)
-  if(key.startsWith('tile'))return
+  if(key.startsWith('tile')){
+    if(['tileSeed','tileWater','tileRelief'].includes(key))updateTilePreview()
+    return
+  }
   if (key === 'xray') return
   if (tool === 'island') {
     if (key === 'islandSeed') island.seed = clamp(Math.round(+input.value), 0, 999999)
@@ -2334,9 +2563,11 @@ document.addEventListener('change', (e) => {
   }
   if(k&&['sandWidth','shelf','drop'].includes(k)){
     if(selected&&'points' in selected&&selected.shape==='beach'){
+      const focused=document.activeElement===input
       checkpoint()
       Object.assign(selected.knots![view.active],{[k==='sandWidth'?'width':k]:+input.value/scale()})
       resample(selected);commit();updatePanel()
+      if(focused)inspector.querySelector<HTMLInputElement>('[data-k="'+k+'"]')?.focus({preventScroll:true})
     }else if(points.length&&atBeach())penGuide(points)
     return
   }
@@ -2411,7 +2642,8 @@ document.addEventListener('change', (e) => {
       dims.w = roadWidths[dims.lanes]
       dims.forwardLanes = Math.ceil(dims.lanes / 2)
     }
-    if (['stairs', 'align', 'base', 'branch', 'tracks', 'lanes', 'fixed', 'rotate'].includes(k)) updatePanel()
+    if (['stairs', 'align', 'base', 'branch', 'tracks', 'lanes', 'fixed', 'rotate',
+      'lamps', 'signals', 'parking', 'sides'].includes(k)) updatePanel()
     return
   }
   if (
@@ -2454,6 +2686,7 @@ document.addEventListener('change', (e) => {
       'forwardLanes',
       'nodeWidth','lightFrom','lightTo',
       'cover',
+      'flank','ruggedness',
       'rowGap',
       'depth',
       'bank',
@@ -2510,26 +2743,67 @@ document.addEventListener('change', (e) => {
   commit()
   updatePanel()
 })
-document.addEventListener('pointerover', (e) => {
-  if (e.pointerType === 'touch') return
-  const target = (e.target as Element).closest<HTMLElement>('[data-tip]')
-  if (!target || target.hasAttribute('disabled') || !popup.hidden) return
-  tip.textContent = target.dataset.tip!
-  tip.hidden = false
-  const r = target.getBoundingClientRect(),
-    side = !!target.closest('#tools,#quick') && innerWidth >= 700
-  tip.style.left =
-    clamp(
-      side ? r.right + 16 : r.left + (r.width - tip.offsetWidth) / 2,
-      6,
-      innerWidth - tip.offsetWidth - 6,
-    ) + 'px'
-  tip.style.top = (side ? r.top + 5 : r.top < 80 ? r.bottom + 10 : r.top - tip.offsetHeight - 8) + 'px'
-})
-document.addEventListener('pointerout', () => (tip.hidden = true))
+function contextualHelp(){
+  const panel=inspector.querySelector<HTMLElement>('.content')
+  if(!panel)return
+  const titles:string[]=[]
+  for(const node of panel.querySelectorAll<HTMLElement>('[data-tool-info],details[data-fold=tips],p.hint,small.hint,small.snap-hint')){
+    if(node.querySelector('button,input,select,a'))continue
+    const text=node.dataset.toolInfo??node.querySelector('small')?.textContent??node.textContent
+    if(!text?.trim())continue
+    const prev=node.previousElementSibling
+    if(node.matches('[data-tool-info],details')||!prev)titles.push(text)
+    else if(prev.matches('button,.lb-discover,.line,.rail-status')){
+      const row=document.createElement('div')
+      row.className='lb-info-line'
+      prev.before(row);row.append(prev)
+      row.insertAdjacentHTML('beforeend',ui.info(text))
+    }else titles.push(text)
+    node.remove()
+  }
+  if(titles.length){
+    const title=panel.previousElementSibling!
+    title.insertAdjacentHTML('afterend',ui.info(titles.join(' ')))
+    title.nextElementSibling!.classList.add('lb-info-title')
+  }
+}
+function toggleInfo(target:HTMLElement){
+  const wasOpen=target.getAttribute('aria-expanded')==='true'
+  closeInfo()
+  if(wasOpen)return
+  const text=document.createElement('div')
+  text.className='lb-explanation'
+  text.id='lb-explanation'
+  text.textContent=target.getAttribute('aria-description')
+  target.setAttribute('aria-expanded','true')
+  target.setAttribute('aria-controls',text.id)
+  const host=target.closest('.lb-info-line,.route-help,.route-label,.line,legend,label,summary,.switch,.range')??target
+  host.after(text)
+  text.scrollIntoView({block:'nearest'})
+}
+function closeInfo(){
+  document.getElementById('lb-explanation')?.remove()
+  const opened=document.querySelector('.lb-info[aria-expanded=true]')
+  opened?.setAttribute('aria-expanded','false')
+  opened?.removeAttribute('aria-controls')
+}
+document.addEventListener('click',e=>{
+  const target=(e.target as HTMLElement).closest<HTMLElement>('.lb-info')
+  if(!target){if(!(e.target as HTMLElement).closest('.lb-explanation'))closeInfo();return}
+  e.preventDefault();e.stopPropagation();toggleInfo(target)
+},true)
+document.addEventListener('keydown',e=>{
+  const target=(e.target as HTMLElement).closest<HTMLElement>('.lb-info')
+  if(e.key==='Escape'&&document.getElementById('lb-explanation')){
+    e.preventDefault();e.stopPropagation();closeInfo()
+  }else if(target&&(e.key==='Enter'||e.key===' ')){
+    e.preventDefault();e.stopPropagation();if(!e.repeat)toggleInfo(target)
+  }
+},true)
 
 type Drag = {
-  action: 'scale' | 'coast' | 'extend' | 'area' | 'bore' | 'pan' | 'orbit' | 'grip' | 'stroke' | 'line' | 'pick' | 'move' | 'click'
+  land?:LandHit
+  action: 'scale' | 'platform-end' | 'coast' | 'extend' | 'area' | 'bore' | 'pan' | 'orbit' | 'grip' | 'stroke' | 'line' | 'pick' | 'move' | 'click'
   id: number
   x: number
   y: number
@@ -2545,6 +2819,7 @@ type Drag = {
   old?: Entity
   paint?:Point[]
   gizmo?:View['handles'][number]
+  platform?:{station:Item; grip:View['platformEnds'][number]; resize:ReturnType<typeof beginPlatformResize>}
   crossing?:CrossingGrip
   grip?: Grip
 }
@@ -2661,7 +2936,12 @@ function hit(e: PointerEvent, objects = false) {
     if(!q)return
     result.p=q;return result
   }
-  if (result && !objects) result.p = e.shiftKey&&points.length&&(isLine()||tunnelling()||tool==='island') ? lockedPoint(result.p,points.at(-1)!) : snapPoint(result.p)
+  if(!result)view.snapTarget=undefined
+  if (result && !objects) {
+    result.p = e.shiftKey&&points.length&&(isLine()||tunnelling()||tool==='island') ? lockedPoint(result.p,points.at(-1)!) : snapPoint(result.p,e)
+    if(view.snaps.active)view.snapEdit=!drawing&&!e.ctrlKey&&!points.length&&mode!=='trail'&&
+      !!(view.hitGuide(e.clientX,e.clientY)||view.hitCross(e.clientX,e.clientY))
+  }
   return result
 }
 function pointerDelta(d: Drag, x: number, y: number) {
@@ -2669,6 +2949,16 @@ function pointerDelta(d: Drag, x: number, y: number) {
   const u = (x - d.ox) / view.scale
   const v = (y - d.oy) / view.scale / (view.plan ? 1 : Math.sin(view.tilt))
   return { x: u * Math.cos(angle) + v * Math.sin(angle), z: -u * Math.sin(angle) + v * Math.cos(angle) }
+}
+function platformResizeCursor(g: View['platformEnds'][number]) {
+  if (Math.abs(g.v)<.42) return 'ew-resize'
+  if (Math.abs(g.u)<.42) return 'ns-resize'
+  return g.u*g.v>0?'nwse-resize':'nesw-resize'
+}
+function clearPlatformResize() {
+  view.platformResize=undefined
+  view.outline(selected)
+  canvas.style.cursor=''
 }
 function extensionGuide(r: Route, p: Knot) {
   const draft = structuredClone(r)
@@ -2792,6 +3082,7 @@ canvas.onpointerdown = (e) => {
   touches.set(e.pointerId, { x: e.clientX, z: e.clientY })
   if (touches.size > 1) {
     cancelPen(drag)
+    if (drag?.platform) clearPlatformResize()
     if (drag?.action === 'stroke' || ((drag?.action === 'move' || drag?.action === 'grip' || drag?.action === 'scale') && drag.moved))
       commit()
     drag = undefined
@@ -2800,7 +3091,8 @@ canvas.onpointerdown = (e) => {
   const x = e.clientX,
     y = e.clientY
   drag = { id: e.pointerId, x, y, ox: x, oy: y, moved: false, h: 0, action: 'click' }
-  const modifyingGrip=!!hitGrip(x,y)||e.shiftKey&&(isLine()||!!extending||tunnelling()||tool==='island')
+  const platformGrip=view.hitPlatformEnd(x,y)
+  const modifyingGrip=!!platformGrip||!!hitGrip(x,y)||e.shiftKey&&(isLine()||!!extending||tunnelling()||tool==='island')
   if (e.button === 2 || ((e.altKey || e.shiftKey) && !modifyingGrip && !view.grab(x,y))) {
     drag.action = 'orbit'
     return
@@ -2808,6 +3100,12 @@ canvas.onpointerdown = (e) => {
   if (e.button === 1 || space || tool === 'pan') {
     drag.action = 'pan'
     canvas.style.cursor = 'grabbing'
+    return
+  }
+  if (selected?.kind==='station' && platformGrip) {
+    drag.action='platform-end'
+    drag.platform={station:selected,grip:platformGrip,resize:beginPlatformResize(map,selected,platformGrip.end,view.world.junctions)}
+    canvas.style.cursor=platformResizeCursor(platformGrip)
     return
   }
   const handle=view.grab(x,y)
@@ -2916,7 +3214,7 @@ canvas.onpointerdown = (e) => {
     const target=view.pick(x,y)
     if (!target) { drag.action = 'pan'; return }
     drag.action = 'extend'
-    drag.anchor = e.shiftKey ? lockedPoint(target.p,selected.points.at(extending==='first'?0:-1)!) : captureLine(target.p, selected.kind, selected) ?? target.p
+    drag.anchor = e.shiftKey ? lockedPoint(target.p,selected.points.at(extending==='first'?0:-1)!) : captureLine(target.p, selected.kind, selected,e) ?? target.p
     extensionGuide(selected, drag.anchor)
     return
   }
@@ -2953,6 +3251,17 @@ canvas.onpointerdown = (e) => {
   }
   const objects = tool === 'select' || (mode === 'erase' && tool === 'erase')
   const overlay = objects ? view.survey.pick(x, y - canvas.getBoundingClientRect().top) : undefined
+  // Click to edit terrain, drag to paint. Defer the first dab until gesture intent is clear.
+  if(!points.length&&!drawing&&!e.ctrlKey&&(tool==='terrain'||tool==='water'&&mode!=='harbor'||tool==='forest'&&mode!=='prune'&&!isPlace())){
+    const surface=view.pick(x,y)
+    const target=surface&&landHit(map,surface.p,view.scale,view.hidden)
+    if(surface&&target){
+      drag.land=target
+      drag.action='pick'
+      drag.p=drag.last=surface.p;drag.h=surface.y
+      return
+    }
+  }
   const res = overlay ? { p: overlay.points[0], entity: overlay } : hit(e, objects)
   if (!res) {
     if(atBeach())notify('Klicke näher an die Wasserlinie.')
@@ -2963,6 +3272,17 @@ canvas.onpointerdown = (e) => {
     return
   }
   const { p, entity } = res
+  if(tool==='select'&&!e.ctrlKey&&!overlay&&(!entity||entity.kind==='tree'&&entity.zone)){
+    const target=landHit(map,p,view.scale,view.hidden)
+    if(target&&(!entity||'route' in target&&entity.zone===target.route.id)){
+      if('route' in target&&target.route===selected){
+        drag.action='move';drag.old=structuredClone(selected);drag.e=selected
+        drag.p=drag.last=hit(e)?.p??p
+        return
+      }
+      drag.land=target;drag.action='pick';return
+    }
+  }
   if(entity && 'points' in entity && entity.yard){
     const owner=map.objects.find(o=>o.id===entity.yard)
     if(owner){drag=undefined;touches.delete(e.pointerId);selectStation(owner);return}
@@ -3016,7 +3336,7 @@ canvas.onpointerdown = (e) => {
     brush(p, drag.h)
     view.outline(null, [p], radius())
   } else if (isLine()) {
-    if(['woods','grassland','clearing'].includes(mode)&&points.length>=3&&dist(p,points[0])*view.scale<13){
+    if(['woods','grassland','clearing','pond'].includes(mode)&&points.length>=3&&dist(p,points[0])*view.scale<13){
       drag=undefined;touches.delete(e.pointerId);layPath();return
     }
     if(mode==='trail'&&dims.automatic){
@@ -3029,7 +3349,11 @@ canvas.onpointerdown = (e) => {
     }
     if (points.length && dist(p, points.at(-1)!) <= 2) return
     drag.action = 'line'
-    points.push(drag.anchor = { x:p.x, z:p.z })
+    const anchor={x:p.x,z:p.z}
+    const target=view.snaps.active
+    if(!points.length&&dims.branch&&target?.route&&!target.blocked&&dist(p,target.point)<.001)
+      branchTargets.set(anchor,target)
+    points.push(drag.anchor=anchor)
     penGuide(points)
     updatePanel()
   }
@@ -3055,7 +3379,9 @@ canvas.onpointermove = (e) => {
     }
   }
   if (!drag) {
-    if (tool==='select') {
+    const platformGrip=view.hitPlatformEnd(x,y)
+    if (platformGrip) canvas.style.cursor=platformResizeCursor(platformGrip)
+    else if (tool==='select') {
       const grip=view.grab(x,y), knot=hitGrip(x,y)
       canvas.style.cursor=extending?'crosshair':view.hitCross(x,y)?'move':grip?(grip.axis==='yaw'?'grab':'nesw-resize'):
         view.endTips.some(t=>Math.hypot(t.x-x,t.y-y)<13)||knot?.kind==='plus'?'pointer':knot?'grab':'default'
@@ -3071,8 +3397,8 @@ canvas.onpointermove = (e) => {
     }
     if(extending&&selected&&'points' in selected){
       const target=view.pick(x,y)
-      if (target) extensionGuide(selected,e.shiftKey?lockedPoint(target.p,selected.points.at(extending==='first'?0:-1)!):captureLine(target.p,selected.kind,selected)??target.p)
-      else view.outline(selected)
+      if (target) extensionGuide(selected,e.shiftKey?lockedPoint(target.p,selected.points.at(extending==='first'?0:-1)!):captureLine(target.p,selected.kind,selected,e)??target.p)
+      else {view.snapTarget=undefined;view.outline(selected)}
       return
     }
     if (
@@ -3080,7 +3406,7 @@ canvas.onpointermove = (e) => {
       tool === 'pan' ||
       tool === 'people' ||
       touches.size ||
-      (!tunnelling() && tool !== 'island' && e.timeStamp - lastHover < 24)
+      (!tunnelling() && tool !== 'island' && !(isLine()&&hasNetworkSnap(mode)) && e.timeStamp - lastHover < 24)
     )
       return
     lastHover = e.timeStamp
@@ -3107,12 +3433,26 @@ canvas.onpointermove = (e) => {
   }
   if (drag.id !== e.pointerId) return
   if (!drag.moved && Math.hypot(x - drag.ox, y - drag.oy) < 4) return
+  if(drag.land&&drag.p&&isBrush()){
+    drag.land=undefined;drag.action='stroke'
+    if(atBeach())drag.paint=[drag.p]
+    else{checkpoint();brush(drag.p,drag.h)}
+  }
   const dx = x - drag.x,
     dy = y - drag.y
   if (!drag.moved && (drag.action === 'move' || drag.action === 'grip' || drag.action === 'scale')) checkpoint()
   drag.moved = true
   drag.x = x
   drag.y = y
+  if (drag.platform) {
+    const {station,grip,resize}=drag.platform
+    if (selected===station) {
+      const delta=((x-drag.ox)*grip.u+(y-drag.oy)*grip.v)/grip.pixelsPerUnit
+      view.platformResize={...resize(delta),end:grip.end}
+      view.outline(station)
+    }
+    return
+  }
   if (drag.action==='scale' && drag.old && 'x' in drag.old && drag.e && 'x' in drag.e) {
     const g=drag.gizmo!,key=g.axis
     if(key==='yaw'){
@@ -3215,10 +3555,10 @@ canvas.onpointermove = (e) => {
       if(portal)view.snapTarget=undefined
       const target=e.shiftKey?lockedPoint(point,r.knots[g.i-1]??r.knots[1]):
         portal && dims.autoConnect ?
-          (view.snapTarget=portalSnap(map,point,r.interior,clamp(15/view.scale,1.8,25),r,route=>!view.hidden.has(layerOf(route)))) :
+          (view.snapTarget=portalSnap(map,point,r.interior,snapRadius(view.scale),r,route=>!view.hidden.has(layerOf(route)))) :
           r.shape?undefined:captureLine(point,r.kind,r)
       if(target)point=target
-      else if(snap)point={x:Math.round(point.x/10)*10,z:Math.round(point.z/10)*10}
+      else if(snap&&!view.snaps.active?.blocked)point={x:Math.round(point.x/10)*10,z:Math.round(point.z/10)*10}
       Object.assign(k,point)
     } else if (g.kind !== 'plus'){
       const raw={x:clamp(point.x-k.x,-1000,1000),z:clamp(point.z-k.z,-1000,1000)}, t=e.shiftKey?angleLock(raw):raw
@@ -3294,6 +3634,26 @@ canvas.onpointerup = (e) => {
   const d = drag
   view.snapTarget=undefined
   drag = undefined
+  if(d.land&&!d.moved){openLand(d.land);return}
+  if (d.platform) {
+    const {station,grip,resize}=d.platform
+    const preview=view.platformResize
+    clearPlatformResize()
+    if (selected!==station || !map.objects.includes(station) || !d.moved) return
+    const delta=((e.clientX-d.ox)*grip.u+(e.clientY-d.oy)*grip.v)/grip.pixelsPerUnit
+    const {site,limit}=preview&&e.clientX===d.x&&e.clientY===d.y?preview:resize(delta)
+    if (Math.abs(site.w-station.w)>.005) {
+      const previousRedo=redo.slice()
+      checkpoint()
+      Object.assign(station,site)
+      commit(true,false)
+      if (!map.objects.includes(station)) {redo.push(...previousRedo); updateButtons(); return}
+      updatePanel()
+    }
+    if (limit) notify(limit==='track'?'Bahnsteiglänge durch das Gleisende begrenzt.':
+      limit==='size'?'Längengrenze für den Bahnsteig erreicht.':'Kein freier, gerader Abschnitt für diese Bahnsteiglänge.')
+    return
+  }
   if (view.section !== undefined) { updateButtons(); return }
   if(d.action==='click'&&d.p&&tool==='road'&&mode==='block'){
     const zone=enclosed(map,d.p,dims.blockKind,map.settings.seed+(map.shapes?.length??0))
@@ -3428,12 +3788,23 @@ canvas.onpointerup = (e) => {
 canvas.onpointercancel = (e) => {
   cancelPen(drag)
   touches.delete(e.pointerId)
+  if (drag?.platform) {
+    if (drag.id===e.pointerId) {drag=undefined;clearPlatformResize()}
+    return
+  }
   if (drag?.action === 'stroke' || ((drag?.action === 'move' || drag?.action === 'grip' || drag?.action === 'scale') && drag.moved))
     commit()
   drag = undefined
 }
+canvas.onlostpointercapture = (e) => {
+  if (drag?.platform && drag.id===e.pointerId) {
+    touches.delete(e.pointerId)
+    drag=undefined
+    clearPlatformResize()
+  }
+}
 canvas.onpointerleave = () => {
-  if (!drag) {view.harborDraft=[];redrawGuides()}
+  if (!drag) {view.snapTarget=undefined;view.harborDraft=[];redrawGuides()}
 }
 canvas.ondblclick = () => {
   if(tunnelling()&&dims.tunnelCurve&&points.length>=2){finishTunnel(points);return}
@@ -3446,7 +3817,13 @@ document.addEventListener('keydown', (e) => {
       e.preventDefault()
       exitWalk()
     } else if (view.walking) {
-      const riding=view.mobility?.riding
+      const riding=view.mobility?.riding,key=e.key.toLowerCase()
+      if(view.passenger.riding&&(key==='e'||key==='f')){
+        e.preventDefault();if(!e.repeat)void action(key==='e'?'rail-exit':'rail-seat');return
+      }
+      if(key==='e'&&view.drive.mode==='walk'&&view.passenger.canBoard()){
+        e.preventDefault();if(!e.repeat)void action('rail-board');return
+      }
       if(riding&&!riding.shuttle.line.taxi&&e.key.toLowerCase()==='f'){e.preventDefault();if(!e.repeat)view.mobility?.seat();return}
       if((riding&&['e','h'].includes(e.key.toLowerCase()))||(view.drive.mode==='walk'&&view.mobility&&view.running&&e.key.toLowerCase()==='e')){
         e.preventDefault();if(!e.repeat)void action(!riding?'board':e.key.toLowerCase()==='h'?'request-stop':'alight');return
@@ -3461,7 +3838,37 @@ document.addEventListener('keydown', (e) => {
     }
     return
   }
-  if (box.open || ['INPUT', 'SELECT', 'TEXTAREA'].includes((e.target as Element).tagName) || (drag&&!(drag.action==='orbit'&&['w','a','s','d','shift'].includes(e.key.toLowerCase())))) return
+  if (box.open || ['INPUT', 'SELECT', 'TEXTAREA'].includes((e.target as Element).tagName)) return
+  const canvasKeys=e.target===document.body||e.target===canvas||
+    e.target instanceof HTMLButtonElement&&!e.target.matches(':focus-visible')
+  if(e.key==='Tab'&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&popup.hidden&&
+      canvasKeys&&view.snaps.active&&
+      (!drag||drag.moved&&drag.action==='grip'&&drag.grip?.kind==='anchor')){
+    if(view.snaps.list.length<2)return
+    e.preventDefault()
+    if(e.repeat)return
+    view.snaps.cycle()
+    const next=view.snaps.placement
+    if(!next)return
+    if(drag?.grip&&drag.e&&'points' in drag.e&&drag.e.knots){
+      Object.assign(drag.e.knots[drag.grip.i],next)
+      resample(drag.e)
+      view.outline(drag.e)
+    }else if(extending&&selected&&'points' in selected)extensionGuide(selected,next)
+    else if(points.length)penGuide([...points,next],points.length-1)
+    else view.outline(null,[next])
+    return
+  }
+  if(e.key==='Escape' && drag?.platform){
+    e.preventDefault()
+    const id=drag.id
+    drag=undefined
+    touches.delete(id)
+    if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id)
+    clearPlatformResize()
+    return
+  }
+  if(drag&&!(drag.action==='orbit'&&['w','a','s','d','shift'].includes(e.key.toLowerCase()))) return
   const key = e.key.toLowerCase()
   if(key==='escape' && !popup.hidden) {popup.hidden=true;return}
   if(pickingQuest&&key==='escape'){void action('quests');return}
@@ -3472,7 +3879,7 @@ document.addEventListener('keydown', (e) => {
     if(!e.repeat)openActiveEndpoint(true)
     return
   }
-  if (key === 'tab' && e.target === document.body) {
+  if (key === 'tab' && e.target === document.body && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
     e.preventDefault()
     void action('walk')
     return
@@ -3536,7 +3943,13 @@ document.addEventListener('keyup', (e) => {
   if (e.key === ' ') space = false
 })
 window.addEventListener('blur', () => {space=false;heldLook=false;view.held.clear()})
-window.addEventListener('resize',()=>{if(!popup.hidden)popup.hidden=true})
+window.addEventListener('resize',()=>{
+  if(popup.hidden)return
+  if(popup.dataset.name!=='tile'){popup.hidden=true;return}
+  const {left,top}=popup.getBoundingClientRect()
+  popup.style.left=clamp(left,8,Math.max(8,innerWidth-popup.offsetWidth-8))+'px'
+  popup.style.top=clamp(top,8,Math.max(8,innerHeight-popup.offsetHeight-8))+'px'
+})
 updatePanel()
 updateButtons()
 view.position()
@@ -4040,6 +4453,40 @@ async function npcChange(input: HTMLInputElement) {
 }
 
 if ((window as any).__lbProject) {
+ syncStation=stationChannel(
+  ()=>!originalProject&&selected?.kind==='station'&&selected.id&&map.objects.includes(selected)
+    ?stationPreview(map,view.world,selected,stationHandle===selected.id):null,
+  cmd=>{
+    if(originalProject||drag||points.length||preview||view.walking||box.open||closed)return
+    const station=map.objects.find(o=>o.kind==='station'&&o.id===cmd.id)
+    if(!station)return
+    if(cmd.op==='select'){
+      selectStation(station)
+      view.focus.set(station.x,height(map,station.x,station.z),station.z)
+      view.position()
+      return
+    }
+    if(station!==selected)return
+    if(cmd.op==='undo'||cmd.op==='redo'){history(cmd.op==='undo');return}
+    if(cmd.op!=='move'||stationHandle!==station.id||!station.attached||
+      !Number.isFinite(cmd.x)||!Number.isFinite(cmd.z))return
+    const p={x:cmd.x!,z:cmd.z!}
+    const rail=map.routes.find(r=>r.id===station.attached)
+    const site=rail&&stationSite(p,station.w,station.d,rail)
+    const candidate=site&&{...station,...site,angle:site.angle+(station.yawOffset??0)}
+    if(!candidate||!stationFits(candidate,station)){
+      notify('Kein freier Bahnsteig am Stammgleis. Der Griff springt zurück.')
+      return
+    }
+    if(dist(candidate,station)<.001&&Math.abs(candidate.angle-station.angle)<.001)return
+    const previousRedo=redo.slice()
+    checkpoint()
+    Object.assign(station,candidate)
+    commit()
+    if(!map.objects.includes(station))redo.push(...previousRedo)
+    updatePanel()
+  },
+  ()=>notify('Die Bahnhofsvorschau konnte Unreal nicht erreichen. Der Entwurf bleibt im Studio.'))
  const send=document.createElement('button')
  send.id='send-ue'
  send.className='action primary'

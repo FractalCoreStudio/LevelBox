@@ -150,7 +150,7 @@ export function unrealScene(m: Project, world: ReturnType<typeof build>) {
       )
     }
     if (r.kind === 'road' || r.kind === 'rail') {
-      for (const bay of parkingBays(r, t, world.junctions))
+      for (const bay of parkingBays(r, t, world.junctions, world.access.parkingMouths.get(r)))
         sockets.push(socket('parkingBay', bay.x, bay.z, bay.y + 0.18, bay.angle, 'Parking', i))
       const gap = (r.kind === 'road' ? 2800 : 4200) / cm
       if(r.kind==='rail')for (let d = gap / 2; d < t.at(-1)!.length; d += gap) {
@@ -253,7 +253,10 @@ export function unrealScene(m: Project, world: ReturnType<typeof build>) {
       start=end
     }
   }
-  let budget=965000-[...Surfaces,...stations].reduce((n,s)=>n+s.Buffer.length/64,0)
+  const fixedTriangles=[...Surfaces,...stations].reduce((n,s)=>n+s.Buffer.length/64,0)
+  if(fixedTriangles>1_000_000)
+    throw new Error('Das Unreal-Paket überschreitet eine Million Dreiecke. Bitte die Karte in kleinere Bereiche aufteilen.')
+  let budget=965000-fixedTriangles
   for(const {mesh,start,end,id,kind} of buildings){
     if(end-start>budget)continue
     budget-=end-start

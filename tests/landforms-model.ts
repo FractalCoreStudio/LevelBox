@@ -33,7 +33,10 @@ assert(tunnelIssue(m, { ...tunnel, points: [tunnel.points[0], tunnel.points[0]] 
 m.routes.push(tunnel)
 const world = build(m)
 const track = world.tracks.get(tunnel)!
-assert(track.every((v) => Math.abs(v.y - 17 - 0.02 * v.x) < 1e-5))
+// Both portals sit 0.2 above the unmodified approach. The ridge must not
+// affect the intervening grade, the mesh hit or the walkable floor.
+const centerFloor = 16.2
+assert(track.every((v) => Math.abs(v.y - centerFloor - 0.02 * v.x) < 1e-5))
 assert.deepEqual(saved, m.heights)
 const meshes = world.root.children.filter((o) => ['road', 'terrain'].includes(o.name))
 for (const offset of [-6.4, 0, 6.4]) {
@@ -43,8 +46,17 @@ for (const offset of [-6.4, 0, 6.4]) {
 }
 const top = new Raycaster(new Vector3(0, 300, 0), new Vector3(0, -1, 0)).intersectObjects(meshes)
 assert(Math.abs(top[0].point.y - 158) < 0.001)
-assert(top.some((hit) => Math.abs(hit.point.y - 17) < 0.001))
-assert(Math.abs(boreFloor(world.tracks, 0, 0, 17, 158)! - 17) < 0.01)
+assert(top.some((hit) => Math.abs(hit.point.y - centerFloor) < 0.001))
+assert(Math.abs(boreFloor(world.tracks, 0, 0, centerFloor, 158)! - centerFloor) < 0.01)
+for(const x of [-198.3,-17,0,96.2,199.9]){
+  const expected=centerFloor+0.02*x
+  for(const vertices of [track,[...track].reverse()]){
+    const network=new Map([[tunnel,vertices]])
+    assert(Math.abs(boreFloor(network,x,1,expected,158)!-expected)<1e-5)
+    assert.equal(boreFloor(network,-201,0,12.2,12),undefined)
+    assert.equal(boreFloor(network,201,0,20.2,20),undefined)
+  }
+}
 assert.equal(boreFloor(world.tracks, 0, 0, 158, 158), undefined)
 const lot: Item = { kind: 'house', x: 0, z: 0, w: 14, h: 8, d: 10, style: 0, angle: 0 }
 assert(!conflicts(lot, tunnel, m))

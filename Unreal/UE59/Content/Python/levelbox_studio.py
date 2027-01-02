@@ -12,6 +12,8 @@ import unreal as u
 
 import levelbox_editor as lb
 import levelbox_workflow as wf
+from levelbox_viewport import StationViewport
+from levelbox_repair import repair_missing
 
 
 LIMIT = 32_000_000
@@ -59,6 +61,9 @@ def previous_draft(source_key):
 
 class Studio:
     def __init__(self):
+        self.viewport = StationViewport()
+        self.known_sources = set()
+        self.observed_source = None
         self.folder = None
         self.server = None
         self.generator = None
@@ -81,6 +86,7 @@ class Studio:
         self.pending = 0
         self.ready = 0
         self.applied = 0
+        self.draft_matches = True
 
     def tell(self, text, error=False):
         self.status = str(text)
@@ -129,6 +135,7 @@ class Studio:
         self.open(self.recovery, self.target(), recovering=True)
 
     def stop(self):
+        self.viewport.release()
         for job in (self.generator, self.server):
             if job and job.poll() is None:
                 job.terminate()
@@ -142,9 +149,30 @@ class Studio:
         return bool(not self.level_changed and world and world.get_path_name() == self.level_package)
 
     def track(self, owner):
+        if self.owner_path!=owner.get_path_name():
+            self.known_sources.clear()
         self.owner_path = owner.get_path_name()
         self.owner_guid = owner.get_editor_property('actor_guid').export_text()
         self.owner_source = owner.get_editor_property('SourceFile').file_path
+        self.observed_source = self.owner_source
+        self.known_sources.add(self.owner_source)
+        self.viewport.marker = None
+
+    def check_restored_surfaces(self):
+        if not self.owner_path or wf.L.is_in_play_in_editor():
+            return
+        owner = self.owner_instance()
+        if not owner:
+            self.observed_source = None
+            return
+        source = owner.get_editor_property('SourceFile').file_path
+        if source == self.observed_source:
+            return
+        self.observed_source = source
+        if source and source in self.known_sources:
+            repaired = repair_missing(owner)
+            if repaired:
+                self.tell(f'{repaired} Flächen nach Rückgängig oder Wiederholen wiederhergestellt.')
 
     def owner_instance(self):
         if self.same_level() and self.owner_path:
@@ -202,13 +230,15 @@ class Studio:
         self.tell(str(exports))
 
     def can_apply(self):
-        return (self.latest > 0 and self.ready == self.latest and self.ready != self.applied and
+        return (self.latest > 0 and self.draft_matches and self.ready == self.latest and self.ready != self.applied and
                 self.same_level() and not wf.L.is_in_play_in_editor())
 
     def update_revision(self):
         marker = self.folder/'revision.txt'
         if marker.is_file():
             self.latest = int(marker.read_text('utf-8'))
+            draft = self.folder/'draft-revision.txt'
+            self.draft_matches = not draft.is_file() or draft.read_text('utf-8')==str(self.latest)
 
     def apply(self, mode):
         from levelbox_panel import apply_packet
@@ -323,6 +353,7 @@ class Studio:
                 self.server = None
                 raise ValueError('Die lokale Studio-Sitzung antwortet nicht.')
 
+        self.check_restored_surfaces()
         self.update_revision()
         if self.generator:
             code = self.generator.poll()
@@ -338,7 +369,10 @@ class Studio:
                 folder = self.folder/f'preview-{self.pending}'
                 if code or not all((folder/name).is_file() for name in (
                         'Map.levelbox.json', 'Map.levelbox.ue.json', 'Summary.json', 'Preview.png')):
-                    raise ValueError('Unreal-Export fehlgeschlagen. Protokoll: '+str(folder/'log.txt'))
+                    log=folder/'log.txt'
+                    if log.is_file() and 'eine Million Dreiecke' in log.read_text('utf-8',errors='replace')[-8192:]:
+                        raise ValueError('Mehr als eine Million Dreiecke. Bitte die Karte in kleinere Bereiche aufteilen.')
+                    raise ValueError('Unreal-Export fehlgeschlagen. Protokoll: '+str(log))
                 info = read_bounded(folder/'Summary.json', 1_000_000)
                 self.ready = self.pending
                 self.tell(f'Entwurf {self.ready} bereit · {info.get("routes", 0)} Routen · '
@@ -349,3 +383,5 @@ class Studio:
             return
         if self.latest > self.pending and not wf.L.is_in_play_in_editor():
             self.start_revision()
+        elif not self.draft_matches and self.latest==self.ready and not self.error:
+            self.tell('Der Entwurf hat sich geändert. Für eine aktuelle Vorschau erneut an Unreal senden.')

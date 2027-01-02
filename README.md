@@ -1,10 +1,27 @@
-# Level Box 0.13.0
+# Level Box 0.14.0 Preview 2
 
 [Webeditor starten](https://fractalcorestudio.github.io/LevelBox/) · [Unreal Studio für UE 5.9](Unreal/UE59/README.md) · [Roadmap](ROADMAP.md)
 
 Level Box ist ein 2D- und 3D-Karteneditor für Level-Blockouts. Öffne den Editor im Browser oder lade [LevelBox.html](LevelBox.html) für die Offline-Nutzung herunter. Die Anwendung benötigt WebGL 2 und speichert Entwürfe lokal im Browser.
 
-## Neu in 0.13.0
+## Neu in Preview 2
+
+[Offline-Editor](LevelBox.html) · [Unreal-Anleitung](Unreal/UE59/LevelBox/STUDIO_UPDATE_DE.md) · [Prüfstand und Parität](Unreal/UE59/LevelBox/PARITAET_DE.md)
+
+- Im **Generator** eine **Neue Region planen** oder mit **Stadt auf dieser Karte** den offenen Entwurf ergänzen. Straßen und Bebauung erscheinen in der Vorschau. Ein Klick versetzt die Stadtmitte. Erst die Übernahme ändert die Karte.
+- Mit dem Auswahlwerkzeug oder dem Geländewerkzeug eine Landschaftsform anklicken. Für einen später veränderbaren See **Gewässer → Seekontur** verwenden.
+- Bahnhof auswählen und einen der beiden äußeren Griffe ziehen. Die Länge folgt der Vorschau. **Esc** bricht ab.
+- Freie Radwege erhalten einen angepassten Geländeschnitt, Parkplätze eine geprüfte Zufahrt und Brücken Träger, Widerlager und offene Geländer.
+- Über **Generator → Kacheln** Landschaft, Biom und Seed je Erweiterung wählen. Die Vorschau zeigt die angrenzende Karte. Die neuen Höhen folgen dem Gelände am gemeinsamen Rand.
+- Unter **Mitfahren → Zug** einen Zug wählen oder am Bahnhof **Am Bahnsteig warten** verwenden. Bei offener Tür mit **E** ein- und aussteigen, mit **F** hinsetzen oder aufstehen. Die eigene Zugsteuerung bietet **W/S** und die Leertaste als Bremse.
+- In **Lindenhafen** die Simulation starten. An der Uferstraße fahren Autos auf den Parkplatz und zum Konbini. Fahrgäste laufen zum Eingang und kommen mit einer Einkaufstüte zurück. [Verkehrstest und Bedienung](Unreal/UE59/LevelBox/VERKEHRSTEST_DE.md)
+- Beim Zeichnen von Straßen und Wegen zeigt die Karte das Fangziel. **Tab** wechselt zwischen Kandidaten. **Strg + Klick** beginnt an einem vorhandenen Verlauf.
+- **Gewässer → Strand** bietet Sandbucht, Steilufer und Flussdelta als Startprofile. Der Querschnitt reagiert auf die drei Maße. Schmale Küsten erhalten innerhalb des Dreiecksbudgets ein feineres Raster.
+- In Unreal lässt sich ein angebundener Bahnhof mit einem temporären Griff entlang seines Gleises verschieben. Die Vorschau zeigt lokale Konturen. Erst eine bestätigte Übernahme baut die Platzierung um.
+
+Für den Windows-Build ohne esbuild-Dienst zuerst `node node_modules/typescript/bin/tsc --noEmit` und dann `node scripts/portable.mjs --cli` aufrufen. Der Regressionstest steht in `tests/run-model-regressions.ps1`.
+
+## Vorherige Veröffentlichung 0.13.0
 
 [Alle Downloads](https://github.com/FractalCoreStudio/LevelBox/releases/tag/v0.13.0) · Vorabversion für den Webeditor und Unreal Engine 5.9 unter Windows. Die Abnahme in einem frischen Unreal-Projekt, Cook und Packaging stehen aus.
 
@@ -172,7 +189,7 @@ Wähle ein Gebäude mit **V**, trage einen Namen ein und lege die Nutzung fest. 
 - **Freie Wege** – Wähle unter **L** „Gehweg“ oder „Radweg“. Setze Punkte und bestätige mit Enter. Mit **V** kannst du nachträglich den Wegtyp und die Breite ändern. Die Ebene „Geh- & Radwege“ umfasst freie und straßenbegleitende Wege und wird beim GLB-Export separat ausgegeben.
 - **Stufen** – Ein eigenständiger Gehweg bekommt ab 15 % Steigung oder Gefälle automatisch Stufen. Die Grenze ist von 5 bis 50 % einstellbar. 15 % entsprechen 1,5 m Höhenunterschied auf 10 m horizontaler Strecke. Der Editor wertet kurze Teilstücke einzeln aus. Im Höhenprofil markiert Orange die Treppen. Die Einstellung „Stufenlos“ erhält eine durchgehende Oberfläche, auch wenn sie sehr steil ist. Radwege bleiben immer stufenlos.
 - **Manuelle Treppe** – Wähle bei einem Gehweg „Stufen → Treppe“. „Ende anheben“ fügt gleichmäßig über die Weglänge zusätzliche Höhe in Metern hinzu. Bei einer neu gezeichneten Treppe sind 3 m voreingestellt. Auf einem Hang kannst du den Wert auf 0 setzen, damit die Treppe dem Terrain folgt. Die Tritt- und Setzflächen sind Teil des 3D-Modells. Die Höhenkarte bleibt unverändert. Die Maße dienen dem Blockout. Ungewöhnlich steile Abschnitte und Übergänge sind in der Zielengine auf Begehbarkeit zu prüfen.
-- **Gebäude & Parken** – Unter **J** findest du Parkplatz, Tankstelle und Konbini. Aktiviere „An Straße ausrichten“ und bewege die Maus in die Nähe der gewünschten Straßenseite. Die Vorschau berücksichtigt vorhandene Begleitwege. Der Editor bindet das Grundstück beim Einrasten an die Straße. Für freie Platzierung schalte die Option ab. Die Stellflächen sind markiert, die Verkehrsvorschau hat keine Einparklogik.
+- **Gebäude & Parken** – Unter **J** findest du Parkplatz, Tankstelle und Konbini. Aktiviere „An Straße ausrichten“ und bewege die Maus in die Nähe der gewünschten Straßenseite. Die Vorschau berücksichtigt vorhandene Begleitwege. Der Editor bindet das Grundstück beim Einrasten an die Straße. Für freie Platzierung schalte die Option ab. In der Simulation nutzen Autos geeignete Stellflächen an freien Zufahrten zu Parkplätzen und Konbinis. Zu kleine, blockierte oder zu steile Zufahrten bleiben ungenutzt.
 
 ## Export
 

@@ -1,5 +1,5 @@
 import { type Route, type Item, type Project, type Point, clamp, dist, nearest, edgeWidth, height } from './model'
-import { type Track, type Junction, atDistance, shift } from './network'
+import { type Track, type Junction, atDistance, shift, crossingSpan, crossingBands } from './network'
 import { fraction } from './planning'
 import {boreRailSpan} from './tunnels'
 
@@ -68,8 +68,11 @@ export function levelPlatforms(m:Project,tracks:Map<Route,Track>,nodes:Junction[
       return [{start:Math.max(0,center-half),end:Math.min(len,center+half),y:atDistance(t,center).y}]
     })
     if(!platformsHere.length)continue
-    const limits=nodes.flatMap(node=>node.links.filter(l=>l.route===r)
-      .map(l=>({start:l.at-node.radius,end:l.at+node.radius})))
+    const limits=nodes.flatMap(node=>node.links.filter(l=>l.route===r).map(l=>{
+      if(node.kind!=='crossing')return {start:l.at-node.radius,end:l.at+node.radius}
+      const {from,to}=crossingSpan(node,l)
+      return {start:from,end:to}
+    }))
     for(const [i,section] of platformsHere.entries()){
       const {start,end}=section
       let left=platformsHere[i-1]?.end??0,right=platformsHere[i+1]?.start??len
@@ -96,15 +99,10 @@ export function levelPlatforms(m:Project,tracks:Map<Route,Track>,nodes:Junction[
     }
   }
 }
-export function railCrossings(r:Route,nodes:Junction[]){
-  return nodes.flatMap(j=>{
-    const link=j.kind==='crossing'&&j.links.find(l=>l.route===r)
-    return link?[{at:link.at,radius:j.radius}]:[]
-  })
-}
+export const railCrossings = crossingBands
 export function railHeadHeight(crossings:ReturnType<typeof railCrossings>,at:number,scale:number){
   let k=1
-  for(const c of crossings)k=Math.min(k,clamp((Math.abs(c.at-at)-c.radius)*scale/5))
+  for(const {from,to} of crossings)k=Math.min(k,clamp(Math.max(from-at,at-to)*scale/5))
   // The crossing's embedded metal insert uses the same fixed deck lift as the road.
   return .045+(.23/scale-.045)*k
 }

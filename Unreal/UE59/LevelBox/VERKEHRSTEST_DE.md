@@ -9,7 +9,13 @@
 3. Im Personenmenü oben unter **Mitfahren** den **Bus** auswählen und auf die Strecke klicken. Die Simulation startet automatisch. Ein Klick wählt die nächstgelegene Linie. Die Kamera springt in das aktuell fahrende Fahrzeug.
 4. Zum Platzieren im Unreal-Level **An Unreal senden** drücken und die Vorschau sowie das Ziel prüfen. Die Fahrten dienen der Prüfung im Studio. Das platzierte Level erhält keine eigenständige Verkehrssimulation.
 
-Für den Offline-Test öffnet `LevelBox/Web/LevelBox-Verkehrstest.html` dieselbe Karte mit getrenntem automatischem Speicher. Zum Zurücksetzen die Beispielkarte über das Kartenmenü erneut laden.
+Für den Offline-Test öffne `LevelBox/Generator/LevelBoxStudio.html` und wähle im Kartenmenü **Lindenhafen testen**.
+
+## Drei Stellen für den Verkehrstest
+
+1. **Uferstraße**. In der 3D-Ansicht die Simulation starten und auf den Parkplatz und den Konbini zoomen. Autos biegen von der äußeren Spur ab, parken und warten bei der Rückkehr auf eine Lücke. Am Konbini geht eine Person zur Tür, bleibt kurz im Laden und trägt beim Rückweg eine Tüte. Pro Zufahrt läuft ein Vorgang gleichzeitig. Die Vorschau simuliert den Einkauf ohne Warenbestand oder Bezahlung.
+2. **Uferstraße und Ring**. Dem Radweg durch die Kurve folgen. Die markierte Querung führt auf die andere Straßenseite. Am Bahnübergang den durchgehenden Schienenkopf und die sich schließenden Schranken prüfen.
+3. **Bahnhof**. Den Bahnhof auswählen und **Am Bahnsteig warten** wählen. An der offenen Tür mit **E** einsteigen. Alternativ über **Mitfahren → Zug** direkt im Wagen starten. Beim nächsten Halt aussteigen und am Bahnsteig wieder einsteigen.
 
 ## Steuerung
 
@@ -18,6 +24,8 @@ Für den Offline-Test öffnet `LevelBox/Web/LevelBox-Verkehrstest.html` dieselbe
 | Zu Fuß | WASD, Shift zum Sprinten, ziehen zum Umschauen. Bei laufender Simulation am wartenden Bus E zum Einsteigen drücken. |
 | Bus | Mit WASD im Gang bewegen. F setzt dich hin oder lässt dich aufstehen. Die Türen öffnen und schließen automatisch. H meldet den Haltewunsch an und verlängert die nächste Haltezeit um vier Sekunden. E steigt während des Halts aus. Der Bus bedient alle planmäßigen Halte. |
 | Taxi | Im Personenmenü Taxi wählen, dann die Linie anklicken. Mit E an einem Halt aussteigen. |
+| Zug als Fahrgast | WASD bewegt dich im Gang. F setzt dich hin oder lässt dich aufstehen. E steigt bei geöffneter Tür am Bahnsteig ein oder aus. |
+| Zug selbst fahren | W und S regeln die Fahrt. Die Leertaste bremst. Mit der Maus den Blick ziehen, mit R zurücksetzen. |
 | Auto und Fahrrad | Während der Fahrt mit 1, 2 und 3 zwischen Gehen, Fahrrad und Auto wechseln. W und S geben Gas oder bremsen bis zur Rückwärtsfahrt. A und D lenken. Leertaste bremst. R richtet den Blick aus. |
 | Schiff | Im Personenmenü **Schiff** wählen und auf freie Wasserfläche klicken. Mit W und S die Fahrt regeln, mit A und D steuern. |
 | Frei fliegen | WASD bewegt horizontal, auch bei gedrückter rechter Maustaste. Q und E ändern die Höhe. |
@@ -29,7 +37,7 @@ Für den Offline-Test öffnet `LevelBox/Web/LevelBox-Verkehrstest.html` dieselbe
 - Am ausgewählten Verlauf wechseln die Pfeile unten zwischen den Ankern. Das grüne Plus am Ende, **Start +** oder **Ende +** in der Leiste und **Enter** am aktiven Endpunkt öffnen das Anschlussmenü. Die kleinen Pluszeichen zwischen den Ankern fügen einen Punkt ein.
 - **Rücktaste** entfernt beim Zeichnen den letzten Punkt und an einer ausgewählten Kurve den aktiven Anker. **Entf** entfernt die Auswahl. **Strg Z** nimmt den letzten Schritt zurück. Beim Glätten zwei Anker als Abschnittsgrenzen anklicken.
 - Das Menü unterscheidet Verlängerungen, neue Anschlüsse und passende Gebäude. Bei Gleisen erklärt es fehlenden Platz für den Bahnhof oder für zusätzliche Weichen.
-- Auf der rechten Seite bleiben die wichtigsten Maße sichtbar. **Bedienung** enthält die Hinweise zum gerade verwendeten Werkzeug.
+- Auf der rechten Seite bleiben die wichtigsten Maße sichtbar. Das runde Infosymbol öffnet den Hinweis zur jeweiligen Einstellung.
 
 ## Eigene Karte
 

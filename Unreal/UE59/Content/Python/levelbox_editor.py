@@ -1,6 +1,7 @@
 """Level Box 0.12-preview | Editor bridge for levelbox-ue-1. No Python at runtime."""
 import base64
 import collections
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -90,9 +91,10 @@ def validate(data):
     return buffers
 
 
-def populate_surface(spawn, layers, buffers, materials, native, progress):
+def populate_surface(spawn, layers, buffers, materials, native, progress, reusable, updates, retained):
     fallback = material('Surface')
     section = 0
+    counts = collections.Counter()
     for layer, raw in zip(layers, buffers):
         name = layer['Layer']
         progress.enter_progress_frame(1, name)
@@ -103,11 +105,30 @@ def populate_surface(spawn, layers, buffers, materials, native, progress):
         for start in range(0, len(raw), 480000):
             if progress.should_cancel():
                 raise RuntimeError('Import cancelled')
+            # Keep component identity across edits. Undoing a destroyed Blueprint
+            # can otherwise run its construction script on a pending-kill mesh.
+            identity=(name,layer.get('MaterialKey'),layer.get('OwnerId'))
+            slot='LBPart_'+hashlib.sha256(json.dumps([identity,counts[identity]]).encode()).hexdigest()
+            counts[identity]+=1
+            chunk=raw[start:start+480000]
+            digest=hashlib.sha256(chunk)
+            digest.update(mat.get_path_name().encode())
+            if uv:
+                digest.update(json.dumps(uv[start//16:(start+len(chunk))//16],allow_nan=False).encode())
+            signature='LBData_'+digest.hexdigest()
+            prev=reusable.get(slot)
+            if prev:
+                retained.add(prev)
+                mesh=prev.get_component_by_class(u.ProceduralMeshComponent)
+                if (mesh and mesh.get_num_sections()==1 and
+                        signature in map(str,prev.get_editor_property('tags'))):
+                    section+=1
+                    continue
             # Preserve UV and colour seams. Share vertices across the elevation grid.
             verts, colors, normals, indices, tex = [], [], [], [], []
             seen={}
             smooth=name in ('terrain','water') and not uv
-            for j,record in enumerate(struct.iter_unpack('<fffBBBB',raw[start:start+480000])):
+            for j,record in enumerate(struct.iter_unpack('<fffBBBB',chunk)):
                 x,y,z,r,g,b,a=record
                 item=seen.get(record) if smooth else None
                 if item is None:
@@ -130,11 +151,21 @@ def populate_surface(spawn, layers, buffers, materials, native, progress):
                     norm=(verts[i2]-verts[i0]).cross(verts[i1]-verts[i0]).normal()
                     for index in (i0,i1,i2):normals[index]=normals[index]+norm
             normals=[normal.normal() for normal in normals]
-            actor = spawn('Surface',name+' '+str(section))
-            actor.set_editor_properties(dict(Positions=verts,Indices=indices,
-                VertexNormals=normals,TexCoords=tex,Colors=colors,SolidSurface=name!='water',SurfaceMaterial=mat))
-            if actor.get_component_by_class(u.ProceduralMeshComponent).get_num_sections()!=1:
-                raise RuntimeError('Section count mismatch')
+            tags=[TAG,slot,signature]
+            if name=='station' and layer.get('OwnerId'):
+                # FName is case insensitive. Hex preserves case-sensitive project IDs.
+                key = str(layer['OwnerId']).encode('utf-8')
+                if len(key)<=48 and key.isalnum():
+                    tags.append('LBStation_'+key.hex())
+            props=dict(Positions=verts,Indices=indices,VertexNormals=normals,TexCoords=tex,
+                       Colors=colors,SolidSurface=name!='water',SurfaceMaterial=mat,tags=tags)
+            if prev:
+                updates.append((prev,props))
+            else:
+                actor = spawn('Surface',name+' '+str(section))
+                actor.set_editor_properties(props)
+                if actor.get_component_by_class(u.ProceduralMeshComponent).get_num_sections()!=1:
+                    raise RuntimeError('Section count mismatch')
             section += 1
     return section
 
@@ -236,6 +267,16 @@ def rebuild(owner, data=None):
     if any(a.get_attached_actors() for a in old):
         raise ValueError('Detach manual children from generated actors first.')
     created = []
+    reusable,updates,retained,rollback={},[],set(),[]
+    surface_class=bp('Surface')
+    for existing in old:
+        if existing.get_class()!=surface_class or existing.get_outer()!=owner.get_outer():
+            continue
+        keys=[key for key in map(str,existing.get_editor_property('tags')) if key.startswith('LBPart_')]
+        if len(keys)==1:
+            if keys[0] in reusable:
+                raise ValueError('Doppelte Flächen-ID. Kopierte Flächen vor dem Aktualisieren lösen.')
+            reusable[keys[0]]=existing
     rules, alts, overrides = [dict(get(k)) for k in ('SlotMeshes','Alternates','ObjectOverrides')]
     hidden, original = set(get('HiddenSlots')), set(get('NativeSizeSlots'))
     native = get('NativeRoads') and any(r['Kind']=='road' for r in data['Routes'])
@@ -310,14 +351,14 @@ def rebuild(owner, data=None):
                 batches = collections.defaultdict(list)
                 single = []
                 for layer, raw in visible:
-                    if layer.get('OwnerId') and layer['Layer'] in generated_assets and not layer.get('UVs'):
+                    if layer.get('OwnerId') and layer['Layer'] in generated_assets and layer['Layer']!='station' and not layer.get('UVs'):
                         batches[(layer['Layer'], layer.get('MaterialKey'))].append(raw)
                     else:
                         single.append((layer, raw))
                 visible = single + [({'Layer':kind,'MaterialKey':mat},b''.join(parts))
                                     for (kind,mat),parts in batches.items()]
                 sections = populate_surface(spawn,[v[0] for v in visible],[v[1] for v in visible],
-                                            dict(get('LayerMaterials')),native,progress)
+                                            dict(get('LayerMaterials')),native,progress,reusable,updates,retained)
             for i,r in enumerate(data['Routes']):
                 progress.enter_progress_frame(1,'Routes')
                 if progress.should_cancel():
@@ -355,14 +396,29 @@ def rebuild(owner, data=None):
                 setup_lamp(spawn('Light','Lamp '+str(i+1)),light)
             report = (f"{sections} sections | {len(data['Routes'])} routes | {len(anchors)} anchors | "
                       f"{sum(map(len,bases.values()))} instances in {len(bases)} groups")
+            # Only touch live sections after every cancellable generation step.
+            if progress.should_cancel():
+                raise RuntimeError('Import cancelled')
+            for actor,props in updates:
+                saved={k:actor.get_editor_property(k) for k in props}
+                for k in ('Positions','Indices','VertexNormals','TexCoords','Colors','tags'):
+                    saved[k]=list(saved[k])
+                rollback.append((actor,saved))
+                actor.modify()
+                actor.set_editor_properties(props)
+                if actor.get_component_by_class(u.ProceduralMeshComponent).get_num_sections()!=1:
+                    raise RuntimeError('Section update failed')
             owner.modify()
             owner.set_editor_properties(dict(Anchors=anchors,NetworkJSON=metadata,ImportReport=report))
         except Exception:
+            for actor,saved in reversed(rollback):
+                actor.set_editor_properties(saved)
             if created:
                 A.destroy_actors(created)
             A.set_selected_level_actors([owner])
             raise
-        if old and not A.destroy_actors(old):
+        retired=[a for a in old if a not in retained]
+        if retired and not A.destroy_actors(retired):
             raise RuntimeError('Could not retire all previous actors. Undo the rebuild.')
         A.set_selected_level_actors([owner])
     u.log('Level Box | '+report)

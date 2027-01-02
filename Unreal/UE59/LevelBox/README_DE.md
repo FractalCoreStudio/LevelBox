@@ -1,6 +1,6 @@
 # Level Box Studio für Unreal 5.9
 
-Version 0.13.0 für Windows · Vorabversion. [Aktueller Funktionsstand, Bedienung und bekannte Grenzen](STUDIO_UPDATE_DE.md).
+Version 0.14.0 Preview 2 für Windows · Vorabversion. [Aktueller Funktionsstand, Bedienung und bekannte Grenzen](STUDIO_UPDATE_DE.md).
 
 ## Installation und erste Schritte
 
